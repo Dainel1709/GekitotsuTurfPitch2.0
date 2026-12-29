@@ -474,10 +474,18 @@ func _on_arena_exit_pressed() -> void:
 	if get_tree():
 		get_tree().paused = false
 		var gs = get_node_or_null("/root/GameSettings")
+		var target_scene: String = "res://scenes/MainGame.tscn"
+		if gs and not is_pitch_brawl:
+			if "game_mode" in gs and gs.game_mode == "local_multiplayer":
+				if gs.has_method("reset_to_career_mode"):
+					gs.reset_to_career_mode()
+				target_scene = "res://scenes/TitleScreen.tscn"
+			elif "game_mode" in gs and gs.game_mode == "tournament":
+				target_scene = "res://scenes/TournamentBracket.tscn"
 		if gs and gs.has_method("transition_to_scene"):
-			gs.transition_to_scene("res://scenes/MainGame.tscn", Color(0.0, 0.83, 1.0, 1.0))
+			gs.transition_to_scene(target_scene, Color(0.0, 0.83, 1.0, 1.0))
 		else:
-			get_tree().change_scene("res://scenes/MainGame.tscn")
+			get_tree().change_scene(target_scene)
 
 func _on_fighter_combo_updated(_fighter, step: int, text: String) -> void:
 	if combo_label and not fight_over:
@@ -557,6 +565,26 @@ func _configure_rival_variety() -> void:
 			rival.ai_aggression = lerp(0.88, 1.38, t_day)
 		if "ai_difficulty" in rival:
 			rival.ai_difficulty = lerp(0.25, 0.92, t_day)
+	elif gs and ("game_mode" in gs) and (gs.game_mode == "local_multiplayer" or gs.game_mode == "tournament"):
+		player.max_health = 140.0
+		rival.max_health = 140.0
+		player.fighter_name = "J1 (%s)" % (gs.get_display_player_name() if gs.has_method("get_display_player_name") else "Ryu")
+		rival.fighter_name = "J2 (Local)" if gs.p2_enabled else "Retador Torneo"
+		if gs.game_mode == "tournament" and "tournament_state" in gs and not gs.tournament_state.empty():
+			var r_i: int = int(gs.tournament_state.get("current_round", 0))
+			var m_i: int = int(gs.tournament_state.get("active_match_index", -1))
+			var rds: Array = gs.tournament_state.get("rounds", [])
+			if r_i >= 0 and r_i < rds.size() and m_i >= 0 and m_i < rds[r_i].size():
+				player.fighter_name = str(rds[r_i][m_i].get("a", player.fighter_name))
+				rival.fighter_name = str(rds[r_i][m_i].get("b", rival.fighter_name))
+		if "combat_damage_scale" in player:
+			player.combat_damage_scale = 0.78
+		if "combat_damage_scale" in rival:
+			rival.combat_damage_scale = 0.78
+		if "ai_aggression" in rival:
+			rival.ai_aggression = 1.15
+		if "ai_difficulty" in rival:
+			rival.ai_difficulty = 0.65
 	elif phase == "AMBUSH_J6_BRAWL":
 		# Emboscada de historia (J6): reto intermedio-alto al mejor de 3 rounds
 		player.max_health = 140.0
@@ -630,12 +658,27 @@ func _setup_fighters() -> void:
 		push_error("[FightArena] Rival no tiene take_damage tras set_script(); Fighter.gd tiene errores.")
 		return
 
-	# Configurar roles: jugador vs IA
+	# Configurar roles: jugador vs IA o J1 vs J2 Local
+	var gs = get_node_or_null("/root/GameSettings")
+	var enable_p2: bool = (not is_pitch_brawl and gs != null and "p2_enabled" in gs and gs.p2_enabled)
 	player.is_player = true
 	player.is_ai    = false
-	rival.is_player = false
-	rival.is_ai     = true
-	print("[FightArena] Fighters configurados correctamente: Player(is_player=%s) Rival(is_ai=%s)" % [player.is_player, rival.is_ai])
+	if "player_slot" in player:
+		player.player_slot = 1
+	if "joy_device_id" in player:
+		player.joy_device_id = 0
+
+	if enable_p2:
+		rival.is_player = true
+		rival.is_ai     = false
+	else:
+		rival.is_player = false
+		rival.is_ai     = true
+	if "player_slot" in rival:
+		rival.player_slot = 2
+	if "joy_device_id" in rival:
+		rival.joy_device_id = 1
+	print("[FightArena] Fighters configurados correctamente: Player(is_player=%s, slot=1) Rival(is_player=%s, is_ai=%s, slot=2)" % [player.is_player, rival.is_player, rival.is_ai])
 
 func _on_player_health_changed(new_hp: float, _max_hp: float) -> void:
 	player_hp_bar.value = new_hp
@@ -823,7 +866,31 @@ func _finish_fight(player_won: bool) -> void:
 		# Retorno exacto al partido: ¡NO cambiar de escena a MainGame.tscn!
 		return
 
-	# Si NO es duelo en cancha (pelea callejera independiente):
+	# Si NO es duelo en cancha: comprobar Multijugador Local o Torneo antes de Carrera
+	var gs_mode = get_node_or_null("/root/GameSettings")
+	if gs_mode and "game_mode" in gs_mode and gs_mode.game_mode == "local_multiplayer":
+		message_label.text = "GANA J1" if player_won else "GANA J2"
+		message_label.modulate = Color(0.2, 0.92, 1.0) if player_won else Color(1.0, 0.42, 0.28)
+		message_label.visible = true
+		yield(get_tree().create_timer(1.6, true), "timeout")
+		_show_local_mp_post_fight_panel(player_won)
+		return
+
+	if gs_mode and "game_mode" in gs_mode and gs_mode.game_mode == "tournament":
+		var win_label: String = player.fighter_name if player_won else rival.fighter_name
+		message_label.text = "GANA " + win_label.to_upper()
+		message_label.modulate = Color(1.0, 0.85, 0.25)
+		message_label.visible = true
+		if gs_mode.has_method("report_tournament_match_result"):
+			gs_mode.report_tournament_match_result(player_won, "%d - %d" % [player_round_wins, rival_round_wins])
+		yield(get_tree().create_timer(2.4, true), "timeout")
+		if gs_mode.has_method("transition_to_scene"):
+			gs_mode.transition_to_scene("res://scenes/TournamentBracket.tscn", Color(1.0, 0.82, 0.25, 1.0))
+		elif get_tree():
+			get_tree().change_scene("res://scenes/TournamentBracket.tscn")
+		return
+
+	# Si NO es duelo en cancha (pelea callejera independiente de Carrera):
 	if ClassDB.class_exists("GekitotsuStoryManager"):
 		var sm = null
 		if ClassDB.has_method("can_instantiate") and ClassDB.can_instantiate("GekitotsuStoryManager"):
@@ -897,6 +964,100 @@ func _finish_fight(player_won: bool) -> void:
 		gs_end.transition_to_scene("res://scenes/MainGame.tscn", Color(0.0, 0.83, 1.0, 1.0))
 	elif get_tree():
 		get_tree().change_scene("res://scenes/MainGame.tscn")
+
+func _show_local_mp_post_fight_panel(player_won: bool) -> void:
+	var canvas = get_node_or_null("CanvasLayer")
+	if not canvas:
+		return
+	var old_panel = canvas.get_node_or_null("LocalFightEndPanel")
+	if old_panel:
+		old_panel.queue_free()
+
+	var panel = PanelContainer.new()
+	panel.name = "LocalFightEndPanel"
+	panel.theme = preload("res://scenes/fonts/MenuTheme.tres")
+	panel.anchor_left = 0.5
+	panel.anchor_top = 0.5
+	panel.anchor_right = 0.5
+	panel.anchor_bottom = 0.5
+	panel.margin_left = -230.0
+	panel.margin_top = -110.0
+	panel.margin_right = 230.0
+	panel.margin_bottom = 110.0
+	panel.pause_mode = Node.PAUSE_MODE_PROCESS
+	var accent: Color = Color(0.0, 0.83, 1.0, 1.0) if player_won else Color(1.0, 0.35, 0.24, 1.0)
+	var sb = StyleBoxFlat.new()
+	sb.bg_color = Color(0.05, 0.08, 0.14, 0.96)
+	sb.border_color = accent
+	sb.border_width_left = 5
+	sb.border_width_top = 2
+	sb.border_width_right = 2
+	sb.border_width_bottom = 2
+	sb.corner_radius_top_left = 12
+	sb.corner_radius_bottom_right = 12
+	sb.content_margin_left = 22.0
+	sb.content_margin_right = 22.0
+	sb.content_margin_top = 18.0
+	sb.content_margin_bottom = 18.0
+	panel.add_stylebox_override("panel", sb)
+	canvas.add_child(panel)
+
+	var vbox = VBoxContainer.new()
+	vbox.alignment = BoxContainer.ALIGN_CENTER
+	vbox.add_constant_override("separation", 14)
+	panel.add_child(vbox)
+
+	var title_lbl = Label.new()
+	title_lbl.text = "GANA J1" if player_won else "GANA J2"
+	title_lbl.align = Label.ALIGN_CENTER
+	title_lbl.add_font_override("font", preload("res://scenes/fonts/MenuTitleFont.tres"))
+	title_lbl.add_color_override("font_color", accent)
+	vbox.add_child(title_lbl)
+
+	var score_lbl = Label.new()
+	score_lbl.text = "Rounds: %d - %d" % [player_round_wins, rival_round_wins]
+	score_lbl.align = Label.ALIGN_CENTER
+	score_lbl.add_font_override("font", preload("res://scenes/fonts/BodyGamesFont.tres"))
+	vbox.add_child(score_lbl)
+
+	var hbox = HBoxContainer.new()
+	hbox.alignment = BoxContainer.ALIGN_CENTER
+	hbox.add_constant_override("separation", 16)
+	vbox.add_child(hbox)
+
+	var rematch_btn = Button.new()
+	rematch_btn.name = "RematchButton"
+	rematch_btn.text = "Revancha"
+	rematch_btn.rect_min_size = Vector2(170, 42)
+	rematch_btn.add_font_override("font", preload("res://scenes/fonts/ButtonRussoFont.tres"))
+	rematch_btn.connect("pressed", self, "_on_local_fight_rematch_pressed")
+	hbox.add_child(rematch_btn)
+
+	var title_btn = Button.new()
+	title_btn.name = "BackToTitleButton"
+	title_btn.text = "Volver al Titulo"
+	title_btn.rect_min_size = Vector2(190, 42)
+	title_btn.add_font_override("font", preload("res://scenes/fonts/ButtonRussoFont.tres"))
+	title_btn.connect("pressed", self, "_on_local_fight_title_pressed")
+	hbox.add_child(title_btn)
+
+	rematch_btn.call_deferred("grab_focus")
+
+func _on_local_fight_rematch_pressed() -> void:
+	if get_tree():
+		get_tree().paused = false
+		get_tree().reload_current_scene()
+
+func _on_local_fight_title_pressed() -> void:
+	if get_tree():
+		get_tree().paused = false
+	var gs = get_node_or_null("/root/GameSettings")
+	if gs and gs.has_method("reset_to_career_mode"):
+		gs.reset_to_career_mode()
+	if gs and gs.has_method("transition_to_scene"):
+		gs.transition_to_scene("res://scenes/TitleScreen.tscn", Color(0.0, 0.83, 1.0, 1.0))
+	elif get_tree():
+		get_tree().change_scene("res://scenes/TitleScreen.tscn")
 
 func _swap_to_street_model(fighter_node: Node) -> void:
 	if not fighter_node:
@@ -1213,7 +1374,8 @@ func _setup_street_fight_stage() -> void:
 		tree.root.remove_meta("gtp_replay_same_street_stage")
 
 	var fight_idx: int = 0
-	if gs and "street_fight_count" in gs:
+	var is_career_fight: bool = (gs == null or not ("game_mode" in gs) or gs.game_mode == "career")
+	if is_career_fight and gs and "street_fight_count" in gs:
 		if replay_same and gs.street_fight_count > 0:
 			fight_idx = gs.street_fight_count - 1
 		else:
@@ -1221,6 +1383,8 @@ func _setup_street_fight_stage() -> void:
 			gs.street_fight_count = fight_idx + 1
 			if gs.has_method("has_save") and gs.has_save() and gs.has_method("save_progress"):
 				gs.save_progress({})
+	elif not is_career_fight:
+		fight_idx = randi() % 5
 
 	var use_ring: bool = (fight_idx % 2) == 1
 	var street_pool: Array = ["callejon", "tunel", "azotea"]

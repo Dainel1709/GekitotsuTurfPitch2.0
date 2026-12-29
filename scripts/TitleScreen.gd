@@ -2,6 +2,8 @@ extends Control
 
 onready var start_button = $MainLayout/ContentVBox/ButtonsVBox/StartButton
 onready var continue_button = $MainLayout/ContentVBox/ButtonsVBox/ContinueButton
+onready var local_mp_button = $MainLayout/ContentVBox/ButtonsVBox/LocalMultiplayerButton if has_node("MainLayout/ContentVBox/ButtonsVBox/LocalMultiplayerButton") else null
+onready var tournament_button = $MainLayout/ContentVBox/ButtonsVBox/TournamentButton if has_node("MainLayout/ContentVBox/ButtonsVBox/TournamentButton") else null
 onready var admin_button = $MainLayout/ContentVBox/ButtonsVBox/AdminButton
 onready var config_button = $MainLayout/ContentVBox/ButtonsVBox/ConfigButton if has_node("MainLayout/ContentVBox/ButtonsVBox/ConfigButton") else ($ConfigButton if has_node("ConfigButton") else null)
 onready var bg_texture = $Background/TextureRect if has_node("Background/TextureRect") else null
@@ -19,6 +21,20 @@ var _footer_legend: HBoxContainer = null
 var quit_confirm_panel = null
 var quit_confirm_no_btn = null
 var quit_confirm_yes_btn = null
+var local_mp_panel = null
+var local_mp_mode_btn = null
+var local_mp_side_row = null
+var local_mp_side_btn = null
+var local_mp_play_btn = null
+var local_mp_back_btn = null
+var _local_mp_mode_idx: int = 0 # 0=Pelea 1v1, 1=Futbol 2v2, 2=Futbol 5v5
+var _local_mp_coop: bool = false
+
+const LOCAL_MP_MODES = [
+	{"id": "fight_1v1", "label": "Pelea 1 vs 1", "format": "11v11", "scene": "res://scenes/FightArena.tscn", "is_football": false},
+	{"id": "football_2v2", "label": "Futbol 2 vs 2", "format": "2v2", "scene": "res://scenes/FootballPitch.tscn", "is_football": true},
+	{"id": "football_5v5", "label": "Futbol 5 vs 5", "format": "5v5", "scene": "res://scenes/FootballPitch.tscn", "is_football": true}
+]
 
 func _ready() -> void:
 	var am = get_node_or_null("/root/AudioManager")
@@ -28,6 +44,10 @@ func _ready() -> void:
 		start_button.connect("pressed", self, "_on_StartButton_pressed")
 	if continue_button:
 		continue_button.connect("pressed", self, "_on_ContinueButton_pressed")
+	if local_mp_button:
+		local_mp_button.connect("pressed", self, "_on_LocalMultiplayerButton_pressed")
+	if tournament_button:
+		tournament_button.connect("pressed", self, "_on_TournamentButton_pressed")
 	if admin_button:
 		admin_button.visible = false
 		admin_button.connect("pressed", self, "_on_AdminButton_pressed")
@@ -40,6 +60,7 @@ func _ready() -> void:
 	_connect_tekken_button_fx()
 	_refresh_continue_state()
 	_setup_admin_overlay()
+	_setup_local_mp_panel()
 	_setup_quit_confirm_panel()
 	_setup_footer_legend()
 	_setup_focus()
@@ -153,6 +174,12 @@ func _input(event) -> void:
 			_hide_quit_confirm()
 		return
 
+	if local_mp_panel and local_mp_panel.visible:
+		if event.is_action_pressed("ui_cancel") or (event is InputEventKey and event.pressed and not event.echo and event.scancode == KEY_ESCAPE):
+			get_tree().set_input_as_handled()
+			_hide_local_mp_panel()
+		return
+
 	if admin_overlay and admin_overlay.visible:
 		if event.is_action_pressed("ui_cancel") or (event is InputEventKey and event.pressed and not event.echo and event.scancode == KEY_ESCAPE):
 			admin_overlay.visible = false
@@ -259,6 +286,182 @@ func _hide_quit_confirm() -> void:
 func _on_confirm_quit_game() -> void:
 	get_tree().quit(0)
 
+func _setup_local_mp_panel() -> void:
+	if local_mp_panel:
+		return
+	var layer = CanvasLayer.new()
+	layer.name = "LocalMultiplayerLayer"
+	layer.layer = 35
+	add_child(layer)
+
+	local_mp_panel = PanelContainer.new()
+	local_mp_panel.name = "LocalMultiplayerPanel"
+	local_mp_panel.theme = preload("res://scenes/fonts/MenuTheme.tres")
+	local_mp_panel.anchor_left = 0.5
+	local_mp_panel.anchor_top = 0.5
+	local_mp_panel.anchor_right = 0.5
+	local_mp_panel.anchor_bottom = 0.5
+	local_mp_panel.margin_left = -310.0
+	local_mp_panel.margin_top = -190.0
+	local_mp_panel.margin_right = 310.0
+	local_mp_panel.margin_bottom = 190.0
+	local_mp_panel.visible = false
+	var sb = StyleBoxFlat.new()
+	sb.bg_color = Color(0.05, 0.07, 0.12, 0.96)
+	sb.border_color = Color(0.0, 0.831, 1.0, 0.95)
+	sb.border_width_left = 6
+	sb.border_width_top = 1
+	sb.border_width_right = 1
+	sb.border_width_bottom = 2
+	sb.corner_radius_top_left = 14
+	sb.corner_radius_bottom_right = 14
+	sb.content_margin_left = 24.0
+	sb.content_margin_right = 24.0
+	sb.content_margin_top = 18.0
+	sb.content_margin_bottom = 18.0
+	local_mp_panel.add_stylebox_override("panel", sb)
+	layer.add_child(local_mp_panel)
+
+	var vbox = VBoxContainer.new()
+	vbox.add_constant_override("separation", 12)
+	local_mp_panel.add_child(vbox)
+
+	var title_lbl = Label.new()
+	title_lbl.text = "MULTIJUGADOR LOCAL"
+	title_lbl.align = Label.ALIGN_CENTER
+	title_lbl.add_font_override("font", preload("res://scenes/fonts/MenuSubtitleFont.tres"))
+	title_lbl.add_color_override("font_color", Color(1.0, 0.82, 0.4, 1.0))
+	vbox.add_child(title_lbl)
+
+	var mode_row = HBoxContainer.new()
+	mode_row.add_constant_override("separation", 12)
+	vbox.add_child(mode_row)
+	var mode_lbl = Label.new()
+	mode_lbl.text = "Modo:"
+	mode_lbl.rect_min_size = Vector2(140, 36)
+	mode_lbl.valign = Label.VALIGN_CENTER
+	mode_lbl.add_font_override("font", preload("res://scenes/fonts/BodyGamesFont.tres"))
+	mode_row.add_child(mode_lbl)
+	local_mp_mode_btn = Button.new()
+	local_mp_mode_btn.name = "LocalModeCycleButton"
+	local_mp_mode_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	local_mp_mode_btn.rect_min_size = Vector2(260, 38)
+	local_mp_mode_btn.add_font_override("font", preload("res://scenes/fonts/ButtonRussoFont.tres"))
+	local_mp_mode_btn.connect("pressed", self, "_on_local_mp_cycle_mode")
+	mode_row.add_child(local_mp_mode_btn)
+
+	local_mp_side_row = HBoxContainer.new()
+	local_mp_side_row.add_constant_override("separation", 12)
+	vbox.add_child(local_mp_side_row)
+	var side_lbl = Label.new()
+	side_lbl.text = "Bando J2:"
+	side_lbl.rect_min_size = Vector2(140, 36)
+	side_lbl.valign = Label.VALIGN_CENTER
+	side_lbl.add_font_override("font", preload("res://scenes/fonts/BodyGamesFont.tres"))
+	local_mp_side_row.add_child(side_lbl)
+	local_mp_side_btn = Button.new()
+	local_mp_side_btn.name = "LocalSideCycleButton"
+	local_mp_side_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	local_mp_side_btn.rect_min_size = Vector2(260, 38)
+	local_mp_side_btn.add_font_override("font", preload("res://scenes/fonts/ButtonRussoFont.tres"))
+	local_mp_side_btn.connect("pressed", self, "_on_local_mp_cycle_side")
+	local_mp_side_row.add_child(local_mp_side_btn)
+
+	var ctrl_panel = PanelContainer.new()
+	var csb = StyleBoxFlat.new()
+	csb.bg_color = Color(0.03, 0.05, 0.09, 0.90)
+	csb.border_color = Color(1.0, 0.82, 0.35, 0.45)
+	csb.border_width_left = 3
+	csb.corner_radius_top_left = 6
+	csb.corner_radius_bottom_right = 6
+	csb.content_margin_left = 12.0
+	csb.content_margin_right = 12.0
+	csb.content_margin_top = 8.0
+	csb.content_margin_bottom = 8.0
+	ctrl_panel.add_stylebox_override("panel", csb)
+	vbox.add_child(ctrl_panel)
+
+	var ctrl_lbl = Label.new()
+	ctrl_lbl.name = "LocalControlsSummaryLabel"
+	ctrl_lbl.autowrap = true
+	ctrl_lbl.add_font_override("font", preload("res://scenes/fonts/BodyGamesFont.tres"))
+	ctrl_lbl.add_color_override("font_color", Color(0.88, 0.94, 1.0, 1.0))
+	ctrl_lbl.text = "CONTROLES LOCALES:\nJ1: Flechas + Z/X/A/S/Q/W o Mando 0\nJ2: Mando 1 o I/J/K/L + U/O/N/M"
+	ctrl_panel.add_child(ctrl_lbl)
+
+	var actions_row = HBoxContainer.new()
+	actions_row.alignment = BoxContainer.ALIGN_CENTER
+	actions_row.add_constant_override("separation", 18)
+	vbox.add_child(actions_row)
+
+	local_mp_play_btn = Button.new()
+	local_mp_play_btn.name = "LocalPlayButton"
+	local_mp_play_btn.text = "Jugar"
+	local_mp_play_btn.rect_min_size = Vector2(180, 42)
+	local_mp_play_btn.add_font_override("font", preload("res://scenes/fonts/ButtonRussoFont.tres"))
+	local_mp_play_btn.connect("pressed", self, "_on_local_mp_play_pressed")
+	actions_row.add_child(local_mp_play_btn)
+
+	local_mp_back_btn = Button.new()
+	local_mp_back_btn.name = "LocalBackButton"
+	local_mp_back_btn.text = "Volver"
+	local_mp_back_btn.rect_min_size = Vector2(180, 42)
+	local_mp_back_btn.add_font_override("font", preload("res://scenes/fonts/ButtonRussoFont.tres"))
+	local_mp_back_btn.connect("pressed", self, "_hide_local_mp_panel")
+	actions_row.add_child(local_mp_back_btn)
+
+	_refresh_local_mp_ui()
+
+func _refresh_local_mp_ui() -> void:
+	var mode_cfg: Dictionary = LOCAL_MP_MODES[_local_mp_mode_idx]
+	if local_mp_mode_btn:
+		local_mp_mode_btn.text = "< " + str(mode_cfg["label"]) + " >"
+	if local_mp_side_row:
+		local_mp_side_row.visible = bool(mode_cfg["is_football"])
+	if local_mp_side_btn:
+		local_mp_side_btn.text = "Cooperativo (J1 + J2 vs IA)" if _local_mp_coop else "J1 vs J2"
+
+func _on_LocalMultiplayerButton_pressed() -> void:
+	_setup_local_mp_panel()
+	_refresh_local_mp_ui()
+	if local_mp_panel:
+		local_mp_panel.visible = true
+	if local_mp_mode_btn:
+		local_mp_mode_btn.grab_focus()
+
+func _hide_local_mp_panel() -> void:
+	if local_mp_panel:
+		local_mp_panel.visible = false
+	_setup_focus()
+
+func _on_local_mp_cycle_mode() -> void:
+	_local_mp_mode_idx = (_local_mp_mode_idx + 1) % LOCAL_MP_MODES.size()
+	_refresh_local_mp_ui()
+
+func _on_local_mp_cycle_side() -> void:
+	_local_mp_coop = not _local_mp_coop
+	_refresh_local_mp_ui()
+
+func _on_local_mp_play_pressed() -> void:
+	var mode_cfg: Dictionary = LOCAL_MP_MODES[_local_mp_mode_idx]
+	var gs = get_node_or_null("/root/GameSettings")
+	if gs and gs.has_method("configure_local_multiplayer"):
+		gs.configure_local_multiplayer(str(mode_cfg["format"]), _local_mp_coop if bool(mode_cfg["is_football"]) else false)
+	var target_scene: String = str(mode_cfg["scene"])
+	if gs and gs.has_method("transition_to_scene"):
+		gs.transition_to_scene(target_scene, Color(0.0, 0.83, 1.0, 1.0))
+	elif get_tree():
+		get_tree().change_scene(target_scene)
+
+func _on_TournamentButton_pressed() -> void:
+	var gs = get_node_or_null("/root/GameSettings")
+	if gs and gs.has_method("clear_tournament"):
+		gs.clear_tournament()
+	if gs and gs.has_method("transition_to_scene"):
+		gs.transition_to_scene("res://scenes/TournamentBracket.tscn", Color(1.0, 0.82, 0.25, 1.0))
+	elif get_tree():
+		get_tree().change_scene("res://scenes/TournamentBracket.tscn")
+
 func _refresh_continue_state() -> void:
 	var gs = get_node_or_null("/root/GameSettings")
 	var save_exists = gs.has_save() if (gs and gs.has_method("has_save")) else false
@@ -288,6 +491,8 @@ func _toggle_admin_overlay() -> void:
 func _on_StartButton_pressed() -> void:
 	var gs = get_node_or_null("/root/GameSettings")
 	if gs:
+		if gs.has_method("reset_to_career_mode"):
+			gs.reset_to_career_mode()
 		if gs.has_method("reset_save"):
 			gs.reset_save()
 		gs.story_phase = "CREATE_PLAYER"
@@ -312,6 +517,8 @@ func _on_StartButton_pressed() -> void:
 
 func _on_ContinueButton_pressed() -> void:
 	var gs = get_node_or_null("/root/GameSettings")
+	if gs and gs.has_method("reset_to_career_mode"):
+		gs.reset_to_career_mode()
 	if gs and gs.has_method("load_progress"):
 		gs.load_progress()
 	if gs and gs.has_method("transition_to_scene"):
@@ -336,6 +543,10 @@ func _setup_focus() -> void:
 		btns.append(start_button)
 	if continue_button and continue_button.visible and not continue_button.disabled:
 		btns.append(continue_button)
+	if local_mp_button and local_mp_button.visible:
+		btns.append(local_mp_button)
+	if tournament_button and tournament_button.visible:
+		btns.append(tournament_button)
 	if admin_button and admin_button.visible:
 		btns.append(admin_button)
 	if config_button and config_button.visible:
@@ -351,7 +562,7 @@ func _setup_focus() -> void:
 		btns[0].grab_focus()
 
 func _connect_tekken_button_fx() -> void:
-	var all_btns = [start_button, continue_button, admin_button, config_button]
+	var all_btns = [start_button, continue_button, local_mp_button, tournament_button, admin_button, config_button]
 	for i in range(all_btns.size()):
 		var b = all_btns[i]
 		if not b:

@@ -111,8 +111,25 @@ func _process(delta):
 	var player_pos = player.global_transform.origin
 	var ball_pos = ball.global_transform.origin
 
-	# Focus weighted towards the ball while anchoring Ryu in frame
-	var focus = player_pos.linear_interpolate(ball_pos, 0.58)
+	# Si existe un J2 local en cancha, incluirlo en el encuadre junto a J1 y el balón
+	var p2_node = null
+	var p_list = get_tree().get_nodes_in_group("player") if get_tree() else []
+	for pn in p_list:
+		if pn != player and pn is Spatial and is_instance_valid(pn) and not pn.is_queued_for_deletion():
+			p2_node = pn
+			break
+
+	var anchor_pos = player_pos
+	var p2_spread_x: float = 0.0
+	var p2_spread_z: float = 0.0
+	if p2_node != null:
+		var p2_pos = p2_node.global_transform.origin
+		anchor_pos = player_pos.linear_interpolate(p2_pos, 0.5)
+		p2_spread_x = abs(player_pos.x - p2_pos.x) * 0.45
+		p2_spread_z = abs(player_pos.z - p2_pos.z) * 0.45
+
+	# Focus weighted towards the ball while anchoring players in frame
+	var focus = anchor_pos.linear_interpolate(ball_pos, 0.58)
 
 	# Slight look-ahead towards north or south goal in the final third
 	var field_z_half = 52.5
@@ -134,9 +151,9 @@ func _process(delta):
 	# Keep the slight aerial tilt angle intact (+ subtle trauma shake)
 	rotation_degrees = Vector3(tilt_x_deg + pitch_shake, yaw_shake, roll_shake)
 
-	# Dynamic distance/height based on separation between player and ball
-	var dx = abs(ball_pos.x - player_pos.x)
-	var dz = abs(ball_pos.z - player_pos.z)
+	# Dynamic distance/height based on separation between player(s) and ball
+	var dx = abs(ball_pos.x - anchor_pos.x) + p2_spread_x
+	var dz = abs(ball_pos.z - anchor_pos.z) + p2_spread_z
 	var spread = (dx + dz + margin) * 0.45
 
 	var desired_y = clamp(base_height + spread * 0.28, base_height, max_height)

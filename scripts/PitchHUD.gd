@@ -1269,10 +1269,18 @@ func _on_pause_restart_pressed() -> void:
 func _on_pause_exit_pressed() -> void:
 	get_tree().paused = false
 	var gs = get_node_or_null("/root/GameSettings")
+	var target_scene: String = "res://scenes/MainGame.tscn"
+	if gs and "game_mode" in gs:
+		if gs.game_mode == "local_multiplayer":
+			if gs.has_method("reset_to_career_mode"):
+				gs.reset_to_career_mode()
+			target_scene = "res://scenes/TitleScreen.tscn"
+		elif gs.game_mode == "tournament":
+			target_scene = "res://scenes/TournamentBracket.tscn"
 	if gs and gs.has_method("transition_to_scene"):
-		gs.transition_to_scene("res://scenes/MainGame.tscn", Color(0.0, 0.83, 1.0, 1.0))
+		gs.transition_to_scene(target_scene, Color(0.0, 0.83, 1.0, 1.0))
 	else:
-		get_tree().change_scene("res://scenes/MainGame.tscn")
+		get_tree().change_scene(target_scene)
 
 func _on_pause_config_pressed() -> void:
 	var so = get_node_or_null("/root/SettingsOverlay")
@@ -1483,6 +1491,42 @@ func _finish_match_90_minutes() -> void:
 	if _ko_panel and is_instance_valid(_ko_panel):
 		_ko_panel.visible = false
 
+	var gs_mode = get_node_or_null("/root/GameSettings")
+	if gs_mode and "game_mode" in gs_mode and gs_mode.game_mode == "local_multiplayer":
+		var mp_title: String = "EMPATE AL FINAL DEL PARTIDO"
+		var mp_col: Color = Color(1.0, 0.82, 0.22, 1.0)
+		if p_score > opp_score:
+			mp_title = "GANA EQUIPO J1" if not gs_mode.p2_same_team else "VICTORIA COOPERATIVA (J1 + J2)"
+			mp_col = Color(0.0, 0.88, 1.0, 1.0)
+		elif opp_score > p_score:
+			mp_title = "GANA EQUIPO J2" if not gs_mode.p2_same_team else "VICTORIA DE LA IA"
+			mp_col = Color(1.0, 0.30, 0.24, 1.0)
+		if get_tree():
+			get_tree().paused = true
+		_show_local_mp_match_end_menu(mp_title, "LOCAL   %d  -  %d   VISITANTE" % [p_score, opp_score], mp_col)
+		return
+
+	if gs_mode and "game_mode" in gs_mode and gs_mode.game_mode == "tournament":
+		var p1_won: bool = (p_score > opp_score)
+		var score_str: String = "%d - %d" % [p_score, opp_score]
+		var extra_note: String = "AVANZAS A LA SIGUIENTE RONDA"
+		if p_score == opp_score:
+			p1_won = true
+			score_str = "%d - %d (PEN)" % [p_score, opp_score]
+			extra_note = "DESEMPATE POR PENALES"
+		elif not p1_won:
+			extra_note = "FIN DE TU CAMINO EN EL TORNEO"
+		if gs_mode.has_method("report_tournament_match_result"):
+			gs_mode.report_tournament_match_result(p1_won, score_str)
+		var t_title: String = "VICTORIA DE TORNEO" if p1_won else "DERROTA EN TORNEO"
+		var t_col: Color = Color(1.0, 0.84, 0.24, 1.0) if p1_won else Color(1.0, 0.28, 0.32, 1.0)
+		if get_tree():
+			get_tree().paused = true
+		_show_match_end_menu(t_title, "MARCADOR   " + score_str, extra_note, t_col)
+		if _match_end_continue_btn and is_instance_valid(_match_end_continue_btn):
+			_match_end_continue_btn.text = "CONTINUAR TORNEO"
+		return
+
 	# 3. Actualizar estadísticas en C++ (apply_match_result)
 	if mechanics and mechanics.has_method("apply_match_result"):
 		mechanics.apply_match_result(p_score, opp_score)
@@ -1657,10 +1701,65 @@ func _on_match_end_continue_pressed() -> void:
 	if get_tree():
 		get_tree().paused = false
 	var gs = get_node_or_null("/root/GameSettings")
+	var target_scene: String = "res://scenes/MainGame.tscn"
+	if gs and "game_mode" in gs and gs.game_mode == "tournament":
+		target_scene = "res://scenes/TournamentBracket.tscn"
 	if gs and gs.has_method("transition_to_scene"):
-		gs.transition_to_scene("res://scenes/MainGame.tscn", Color(0.0, 0.83, 1.0, 1.0))
+		gs.transition_to_scene(target_scene, Color(0.0, 0.83, 1.0, 1.0))
 	elif get_tree():
-		get_tree().change_scene("res://scenes/MainGame.tscn")
+		get_tree().change_scene(target_scene)
+
+func _show_local_mp_match_end_menu(title_txt: String, score_txt: String, accent_col: Color) -> void:
+	_show_match_end_menu(title_txt, score_txt, "MULTIJUGADOR LOCAL", accent_col)
+	if not _match_end_panel or not is_instance_valid(_match_end_panel):
+		return
+	var vbox = _match_end_panel.get_child(0)
+	if not vbox:
+		return
+	if _match_end_continue_btn and is_instance_valid(_match_end_continue_btn):
+		_match_end_continue_btn.queue_free()
+		_match_end_continue_btn = null
+	var row = HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGN_CENTER
+	row.add_constant_override("separation", 16)
+	row.pause_mode = Node.PAUSE_MODE_PROCESS
+	vbox.add_child(row)
+
+	var rematch_btn = Button.new()
+	rematch_btn.name = "LocalRematchButton"
+	rematch_btn.text = "REVANCHA"
+	rematch_btn.rect_min_size = Vector2(180, 42)
+	rematch_btn.pause_mode = Node.PAUSE_MODE_PROCESS
+	rematch_btn.add_font_override("font", preload("res://scenes/fonts/ButtonRussoFont.tres"))
+	rematch_btn.connect("pressed", self, "_on_local_pitch_rematch_pressed")
+	row.add_child(rematch_btn)
+
+	var title_btn = Button.new()
+	title_btn.name = "LocalTitleButton"
+	title_btn.text = "VOLVER AL TITULO"
+	title_btn.rect_min_size = Vector2(210, 42)
+	title_btn.pause_mode = Node.PAUSE_MODE_PROCESS
+	title_btn.add_font_override("font", preload("res://scenes/fonts/ButtonRussoFont.tres"))
+	title_btn.connect("pressed", self, "_on_local_pitch_title_pressed")
+	row.add_child(title_btn)
+
+	rematch_btn.call_deferred("grab_focus")
+
+func _on_local_pitch_rematch_pressed() -> void:
+	if get_tree():
+		get_tree().paused = false
+		get_tree().reload_current_scene()
+
+func _on_local_pitch_title_pressed() -> void:
+	if get_tree():
+		get_tree().paused = false
+	var gs = get_node_or_null("/root/GameSettings")
+	if gs and gs.has_method("reset_to_career_mode"):
+		gs.reset_to_career_mode()
+	if gs and gs.has_method("transition_to_scene"):
+		gs.transition_to_scene("res://scenes/TitleScreen.tscn", Color(0.0, 0.83, 1.0, 1.0))
+	elif get_tree():
+		get_tree().change_scene("res://scenes/TitleScreen.tscn")
 
 func finish_match_disqualification() -> void:
 	match_finished = true

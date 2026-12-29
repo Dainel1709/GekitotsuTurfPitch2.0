@@ -576,7 +576,7 @@ func _process_goalkeeper(delta: float, _decision_ready: bool = true) -> void:
 	var carrier = _find_any_ball_carrier()
 	var carrier_is_opp: bool = false
 	if carrier != null and is_instance_valid(carrier):
-		var c_is_ally: bool = carrier.is_in_group("player") or ("is_player_team" in carrier and carrier.is_player_team)
+		var c_is_ally: bool = carrier.is_player_team if ("is_player_team" in carrier) else carrier.is_in_group("player")
 		carrier_is_opp = (c_is_ally != is_player_team)
 	var is_opp_breakaway: bool = carrier_is_opp and ball_dist_z <= 17.5 and abs(ball_pos.x) <= 18.0 and _is_gk_1v1_threat(ball_pos, atk_dir)
 	var is_loose_box_ball: bool = (carrier == null) and (not is_incoming_shot) and ball_pos.y <= 1.25 and ball_dist_z <= 7.2 and abs(ball_pos.x) <= 4.6 and h_ball_spd < 7.5
@@ -989,10 +989,10 @@ func _build_tactical_context(decision_ready: bool) -> Dictionary:
 	var carrier = _find_any_ball_carrier()
 	var carrier_is_ally: bool = false
 	if carrier != null:
-		if carrier.is_in_group("player"):
-			carrier_is_ally = true
-		elif "is_player_team" in carrier:
+		if "is_player_team" in carrier:
 			carrier_is_ally = carrier.is_player_team
+		elif carrier.is_in_group("player"):
+			carrier_is_ally = true
 
 	var opp_nodes: Array = _get_active_opponents()
 	var possession_phase: String = _determine_possession_phase(carrier, carrier_is_ally, ball_pos, opp_nodes)

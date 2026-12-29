@@ -48,6 +48,11 @@ const SAVE_PATH: String = "user://savegame.json"
 var story_phase: String = "LEAGUE"
 var ending_id: String = ""
 var pitch_mode: String = "MATCH" # "MATCH" (11v11 oficial) o "TRAINING" (entrenamiento)
+var game_mode: String = "career" # "career", "local_multiplayer" o "tournament"
+var match_format: String = "11v11" # "11v11", "5v5" o "2v2"
+var p2_enabled: bool = false
+var p2_same_team: bool = false
+var tournament_state: Dictionary = {}
 var red_cards_total: int = 0
 var suspended_next_match: bool = false
 var player_name: String = "Ryu"
@@ -261,6 +266,7 @@ func reset_save() -> void:
 	story_phase = "LEAGUE"
 	ending_id = ""
 	pitch_mode = "MATCH"
+	reset_to_career_mode()
 	red_cards_total = 0
 	suspended_next_match = false
 	player_name = "Ryu"
@@ -269,6 +275,266 @@ func reset_save() -> void:
 	assists = 0
 	street_fight_count = 0
 	print("[GameSettings] Archivo de guardado reiniciado.")
+
+# --- Estado Global de Modos de Juego (Carrera / Multijugador Local / Torneo) ---
+
+func reset_to_career_mode() -> void:
+	game_mode = "career"
+	match_format = "11v11"
+	p2_enabled = false
+	p2_same_team = false
+	pitch_mode = "MATCH"
+
+func configure_local_multiplayer(fmt: String = "11v11", same_team: bool = false) -> void:
+	game_mode = "local_multiplayer"
+	if fmt in ["11v11", "5v5", "2v2"]:
+		match_format = fmt
+	else:
+		match_format = "5v5"
+	p2_enabled = true
+	p2_same_team = same_team
+	pitch_mode = "MATCH"
+
+func is_career_mode() -> bool:
+	return game_mode == "career"
+
+func is_local_multiplayer() -> bool:
+	return game_mode == "local_multiplayer"
+
+func is_tournament_mode() -> bool:
+	return game_mode == "tournament"
+
+func start_tournament(discipline: String, size: int = 4, two_players: bool = false, football_format: String = "5v5", same_team: bool = false) -> Dictionary:
+	var disc: String = "football" if discipline == "football" else "fight"
+	var count: int = 8 if size >= 8 else 4
+	var fmt: String = football_format if (football_format in ["2v2", "5v5", "11v11"]) else "5v5"
+
+	game_mode = "tournament"
+	match_format = fmt if disc == "football" else "11v11"
+	p2_enabled = two_players
+	p2_same_team = same_team if (disc == "football" and two_players) else false
+	pitch_mode = "MATCH"
+
+	var p1_label: String = "J1 (%s)" % get_display_player_name()
+	if disc == "football" and two_players and same_team:
+		p1_label = "J1 + J2 (Coop)"
+	var p2_label: String = "J2 (Local)"
+
+	var ai_pool: Array = [
+		"Tigre del Asfalto",
+		"Halcon Urbano",
+		"Sombra Norte",
+		"Titan del Barrio",
+		"Relampago Sur",
+		"Furia Nocturna",
+		"Rey del Callejon",
+		"Atletico Centella"
+	]
+
+	var participants: Array = []
+	participants.append(p1_label)
+	var use_p2_bracket_slot: bool = two_players and not (disc == "football" and same_team)
+	var ai_idx: int = 0
+	for i in range(1, count):
+		if use_p2_bracket_slot and i == count - 1:
+			participants.append(p2_label)
+		else:
+			participants.append(ai_pool[ai_idx % ai_pool.size()])
+			ai_idx += 1
+
+	var first_round: Array = []
+	for m in range(int(count / 2)):
+		var a_name: String = participants[m * 2]
+		var b_name: String = participants[m * 2 + 1]
+		var p1_side: String = "a" if a_name == p1_label else ("b" if b_name == p1_label else "")
+		var p2_side: String = ""
+		if use_p2_bracket_slot:
+			p2_side = "a" if a_name == p2_label else ("b" if b_name == p2_label else "")
+		first_round.append({
+			"a": a_name,
+			"b": b_name,
+			"winner": "",
+			"score": "",
+			"p1_side": p1_side,
+			"p2_side": p2_side,
+			"is_human": (p1_side != "" or p2_side != "")
+		})
+
+	var total_rounds: int = 3 if count == 8 else 2
+	tournament_state = {
+		"discipline": disc,
+		"football_format": fmt,
+		"size": count,
+		"two_players": two_players,
+		"same_team": p2_same_team,
+		"p1_label": p1_label,
+		"p2_label": p2_label if use_p2_bracket_slot else "",
+		"participants": participants,
+		"rounds": [first_round],
+		"current_round": 0,
+		"total_rounds": total_rounds,
+		"active_match_index": -1,
+		"champion": "",
+		"finished": false,
+		"player_eliminated": false
+	}
+	return tournament_state
+
+func get_tournament_round_name(round_idx: int) -> String:
+	if tournament_state.empty():
+		return "Ronda"
+	var total_r: int = int(tournament_state.get("total_rounds", 2))
+	var rem: int = total_r - round_idx
+	if rem <= 1:
+		return "FINAL"
+	elif rem == 2:
+		return "SEMIFINALES"
+	return "CUARTOS DE FINAL"
+
+func get_next_human_tournament_match_index() -> int:
+	if tournament_state.empty() or bool(tournament_state.get("finished", false)):
+		return -1
+	var r_idx: int = int(tournament_state.get("current_round", 0))
+	var rounds: Array = tournament_state.get("rounds", [])
+	if r_idx < 0 or r_idx >= rounds.size():
+		return -1
+	var matches: Array = rounds[r_idx]
+	for i in range(matches.size()):
+		var m: Dictionary = matches[i]
+		if str(m.get("winner", "")) == "" and bool(m.get("is_human", false)):
+			return i
+	return -1
+
+func simulate_pending_ai_tournament_matches() -> void:
+	if tournament_state.empty() or bool(tournament_state.get("finished", false)):
+		return
+	var r_idx: int = int(tournament_state.get("current_round", 0))
+	var rounds: Array = tournament_state.get("rounds", [])
+	if r_idx < 0 or r_idx >= rounds.size():
+		return
+	var matches: Array = rounds[r_idx]
+	var disc: String = str(tournament_state.get("discipline", "fight"))
+	for i in range(matches.size()):
+		var m: Dictionary = matches[i]
+		if str(m.get("winner", "")) == "" and not bool(m.get("is_human", false)):
+			var a_wins: bool = (randf() >= 0.5)
+			m["winner"] = str(m["a"]) if a_wins else str(m["b"])
+			if disc == "football":
+				var g_win: int = 1 + (randi() % 3)
+				var g_los: int = randi() % g_win
+				m["score"] = "%d - %d" % [g_win if a_wins else g_los, g_los if a_wins else g_win]
+			else:
+				var r_los: int = randi() % 2
+				m["score"] = "%d - %d" % [2 if a_wins else r_los, r_los if a_wins else 2]
+			matches[i] = m
+	rounds[r_idx] = matches
+	tournament_state["rounds"] = rounds
+	_try_advance_tournament_round()
+
+func prepare_tournament_match(match_idx: int) -> Dictionary:
+	if tournament_state.empty():
+		return {}
+	var r_idx: int = int(tournament_state.get("current_round", 0))
+	var rounds: Array = tournament_state.get("rounds", [])
+	if r_idx < 0 or r_idx >= rounds.size():
+		return {}
+	var matches: Array = rounds[r_idx]
+	if match_idx < 0 or match_idx >= matches.size():
+		return {}
+
+	tournament_state["active_match_index"] = match_idx
+	var m: Dictionary = matches[match_idx]
+	var disc: String = str(tournament_state.get("discipline", "fight"))
+	var has_p1: bool = str(m.get("p1_side", "")) != ""
+	var has_p2: bool = str(m.get("p2_side", "")) != ""
+	var coop: bool = bool(tournament_state.get("same_team", false))
+
+	game_mode = "tournament"
+	pitch_mode = "MATCH"
+	match_format = str(tournament_state.get("football_format", "5v5")) if disc == "football" else "11v11"
+	p2_enabled = (has_p1 and has_p2) or (has_p1 and coop)
+	p2_same_team = coop and has_p1 and not has_p2
+	return m
+
+func report_tournament_match_result(left_side_won: bool, score_text: String = "") -> void:
+	if tournament_state.empty() or bool(tournament_state.get("finished", false)):
+		return
+	var r_idx: int = int(tournament_state.get("current_round", 0))
+	var rounds: Array = tournament_state.get("rounds", [])
+	if r_idx < 0 or r_idx >= rounds.size():
+		return
+	var matches: Array = rounds[r_idx]
+	var m_idx: int = int(tournament_state.get("active_match_index", -1))
+	if m_idx < 0 or m_idx >= matches.size():
+		m_idx = get_next_human_tournament_match_index()
+	if m_idx < 0 or m_idx >= matches.size():
+		return
+
+	var m: Dictionary = matches[m_idx]
+	var winner_name: String = str(m["a"]) if left_side_won else str(m["b"])
+	m["winner"] = winner_name
+	m["score"] = score_text
+	matches[m_idx] = m
+	rounds[r_idx] = matches
+	tournament_state["rounds"] = rounds
+	tournament_state["active_match_index"] = -1
+
+	simulate_pending_ai_tournament_matches()
+
+func _try_advance_tournament_round() -> void:
+	if tournament_state.empty() or bool(tournament_state.get("finished", false)):
+		return
+	var r_idx: int = int(tournament_state.get("current_round", 0))
+	var rounds: Array = tournament_state.get("rounds", [])
+	if r_idx < 0 or r_idx >= rounds.size():
+		return
+	var matches: Array = rounds[r_idx]
+	for m in matches:
+		if str(m.get("winner", "")) == "":
+			return
+
+	# Todos los cruces de la ronda actual tienen ganador
+	if matches.size() <= 1:
+		tournament_state["champion"] = str(matches[0].get("winner", ""))
+		tournament_state["finished"] = true
+		return
+
+	var p1_label: String = str(tournament_state.get("p1_label", ""))
+	var p2_label: String = str(tournament_state.get("p2_label", ""))
+	var next_matches: Array = []
+	for i in range(0, matches.size(), 2):
+		var a_name: String = str(matches[i].get("winner", ""))
+		var b_name: String = str(matches[i + 1].get("winner", ""))
+		var p1_side: String = "a" if a_name == p1_label else ("b" if b_name == p1_label else "")
+		var p2_side: String = ""
+		if p2_label != "":
+			p2_side = "a" if a_name == p2_label else ("b" if b_name == p2_label else "")
+		next_matches.append({
+			"a": a_name,
+			"b": b_name,
+			"winner": "",
+			"score": "",
+			"p1_side": p1_side,
+			"p2_side": p2_side,
+			"is_human": (p1_side != "" or p2_side != "")
+		})
+
+	rounds.append(next_matches)
+	tournament_state["rounds"] = rounds
+	tournament_state["current_round"] = r_idx + 1
+
+	var any_human_left: bool = false
+	for nm in next_matches:
+		if bool(nm.get("is_human", false)):
+			any_human_left = true
+			break
+	if not any_human_left:
+		tournament_state["player_eliminated"] = true
+		simulate_pending_ai_tournament_matches()
+
+func clear_tournament() -> void:
+	tournament_state = {}
+	reset_to_career_mode()
 
 # --- Utilidades Narrativas ---
 

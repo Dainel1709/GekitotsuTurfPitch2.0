@@ -274,6 +274,8 @@ const SPECIAL_ATTACK_DATA = {
 # ---------------------------------------------------------------------------
 export(bool)   var is_player:              bool   = false setget set_is_player, get_is_player
 export(bool)   var is_ai:                  bool   = false
+export(int)    var player_slot:            int    = 1
+export(int)    var joy_device_id:          int    = 0
 export(String) var fighter_name:           String = "Luchador"
 export(float)  var max_health:             float  = 100.0
 export(float)  var health:                 float  = 100.0 setget set_health, get_health
@@ -1405,27 +1407,32 @@ func _try_consume_buffered_cancel() -> bool:
 #   Esquive:      W / R1 (psp_r / JOY_BUTTON_5)  — tap
 # ---------------------------------------------------------------------------
 func _poll_player_inputs() -> void:
+	if player_slot == 2:
+		_poll_player2_inputs()
+		return
+
 	var gs         = get_node_or_null("/root/GameSettings")
+	var dev: int   = joy_device_id
 	var btn_square = JOY_BUTTON_2
 	var btn_cross  = JOY_BUTTON_0
 	var btn_circle = JOY_BUTTON_1
 	var btn_tri    = JOY_BUTTON_3
 	if gs:
-		if gs.has_method("get_button_square"):   btn_square = gs.get_button_square(0)
-		if gs.has_method("get_button_cross"):    btn_cross  = gs.get_button_cross(0)
-		if gs.has_method("get_button_circle"):   btn_circle = gs.get_button_circle(0)
-		if gs.has_method("get_button_triangle"): btn_tri    = gs.get_button_triangle(0)
+		if gs.has_method("get_button_square"):   btn_square = gs.get_button_square(dev)
+		if gs.has_method("get_button_cross"):    btn_cross  = gs.get_button_cross(dev)
+		if gs.has_method("get_button_circle"):   btn_circle = gs.get_button_circle(dev)
+		if gs.has_method("get_button_triangle"): btn_tri    = gs.get_button_triangle(dev)
 
 	# --- 1. GUARDIA (Q/L1), ESQUIVE (W/R1) y FURIA (Q+W / L1+R1, igual que en cancha) ---
 	var raw_guard: bool = (
 		Input.is_key_pressed(KEY_Q) or
 		Input.is_action_pressed("psp_l") or
-		Input.is_joy_button_pressed(0, JOY_BUTTON_4)
+		Input.is_joy_button_pressed(dev, JOY_BUTTON_4)
 	)
 	var raw_dodge: bool = (
 		Input.is_key_pressed(KEY_W) or
 		Input.is_action_pressed("psp_r") or
-		Input.is_joy_button_pressed(0, JOY_BUTTON_5)
+		Input.is_joy_button_pressed(dev, JOY_BUTTON_5)
 	)
 	var just_guard: bool = raw_guard and not bool(_prev_raw_inputs.get("guard", false))
 	var just_dodge: bool = raw_dodge and not bool(_prev_raw_inputs.get("dodge", false))
@@ -1457,15 +1464,15 @@ func _poll_player_inputs() -> void:
 		Input.is_key_pressed(KEY_LEFT) or
 		Input.is_action_pressed("psp_left") or
 		Input.is_action_pressed("ui_left") or
-		Input.is_joy_button_pressed(0, JOY_DPAD_LEFT)
+		Input.is_joy_button_pressed(dev, JOY_DPAD_LEFT)
 	)
 	var raw_right: bool = (
 		Input.is_key_pressed(KEY_RIGHT) or
 		Input.is_action_pressed("psp_right") or
 		Input.is_action_pressed("ui_right") or
-		Input.is_joy_button_pressed(0, JOY_DPAD_RIGHT)
+		Input.is_joy_button_pressed(dev, JOY_DPAD_RIGHT)
 	)
-	var joy_x: float = Input.get_joy_axis(0, JOY_AXIS_0)
+	var joy_x: float = Input.get_joy_axis(dev, JOY_AXIS_0)
 	if joy_x < -0.25:
 		raw_left = true
 	elif joy_x > 0.25:
@@ -1486,12 +1493,12 @@ func _poll_player_inputs() -> void:
 	_prev_raw_inputs["move_right"] = raw_right
 
 	# --- 3. SALTO: Flecha Arriba / psp_up / Cruceta Arriba / Stick hacia arriba ---
-	var joy_y: float = Input.get_joy_axis(0, JOY_AXIS_1)
+	var joy_y: float = Input.get_joy_axis(dev, JOY_AXIS_1)
 	var raw_jump: bool = (
 		Input.is_key_pressed(KEY_UP) or
 		Input.is_action_pressed("psp_up") or
 		Input.is_action_pressed("ui_up") or
-		Input.is_joy_button_pressed(0, JOY_DPAD_UP) or
+		Input.is_joy_button_pressed(dev, JOY_DPAD_UP) or
 		joy_y < -0.5
 	)
 	if raw_jump and not bool(_prev_raw_inputs.get("jump", false)):
@@ -1504,19 +1511,131 @@ func _poll_player_inputs() -> void:
 		Input.is_key_pressed(KEY_Z) or
 		Input.is_action_pressed("psp_square") or
 		Input.is_action_pressed("psp_cross") or
-		Input.is_joy_button_pressed(0, btn_square) or
-		Input.is_joy_button_pressed(0, btn_cross)
+		Input.is_joy_button_pressed(dev, btn_square) or
+		Input.is_joy_button_pressed(dev, btn_cross)
 	)
 	var raw_heavy: bool = (
 		Input.is_key_pressed(KEY_X) or
 		Input.is_key_pressed(KEY_S) or
 		Input.is_action_pressed("psp_triangle") or
-		Input.is_joy_button_pressed(0, btn_tri)
+		Input.is_joy_button_pressed(dev, btn_tri)
 	)
 	var raw_kick: bool = (
 		Input.is_key_pressed(KEY_C) or
-		Input.is_joy_button_pressed(0, btn_circle)
+		Input.is_joy_button_pressed(dev, btn_circle)
 	)
+
+	if raw_basic and not bool(_prev_raw_inputs.get("basic", false)):
+		buffer_input("basic", INPUT_BUFFER_WINDOW)
+	if raw_heavy and not bool(_prev_raw_inputs.get("heavy", false)):
+		buffer_input("heavy", INPUT_BUFFER_WINDOW)
+	if raw_kick and not bool(_prev_raw_inputs.get("kick", false)):
+		buffer_input("kick", INPUT_BUFFER_WINDOW)
+
+	_prev_raw_inputs["basic"] = raw_basic
+	_prev_raw_inputs["heavy"] = raw_heavy
+	_prev_raw_inputs["kick"]  = raw_kick
+
+# Lectura dedicada para Jugador 2 Local (Mando 1 o Teclado I/J/K/L + U/O/N/M)
+func _poll_player2_inputs() -> void:
+	var gs         = get_node_or_null("/root/GameSettings")
+	var dev: int   = joy_device_id
+	var btn_square = JOY_BUTTON_2
+	var btn_cross  = JOY_BUTTON_0
+	var btn_circle = JOY_BUTTON_1
+	var btn_tri    = JOY_BUTTON_3
+	if gs:
+		if gs.has_method("get_button_square"):   btn_square = gs.get_button_square(dev)
+		if gs.has_method("get_button_cross"):    btn_cross  = gs.get_button_cross(dev)
+		if gs.has_method("get_button_circle"):   btn_circle = gs.get_button_circle(dev)
+		if gs.has_method("get_button_triangle"): btn_tri    = gs.get_button_triangle(dev)
+
+	var raw_guard: bool = (
+		Input.is_key_pressed(KEY_N) or
+		Input.is_joy_button_pressed(dev, JOY_BUTTON_4)
+	)
+	var raw_dodge: bool = (
+		Input.is_key_pressed(KEY_K) or
+		Input.is_joy_button_pressed(dev, JOY_BUTTON_5)
+	)
+	var raw_special_key: bool = Input.is_key_pressed(KEY_M)
+	var just_guard: bool = raw_guard and not bool(_prev_raw_inputs.get("guard", false))
+	var just_dodge: bool = raw_dodge and not bool(_prev_raw_inputs.get("dodge", false))
+	var just_special_key: bool = raw_special_key and not bool(_prev_raw_inputs.get("special_key", false))
+	if just_guard:
+		_l_chord_timer = 0.16
+	if just_dodge:
+		_r_chord_timer = 0.16
+	var chord_lr: bool = (
+		(just_guard and (raw_dodge or _r_chord_timer > 0.0)) or
+		(just_dodge and (raw_guard or _l_chord_timer > 0.0))
+	)
+	_held_guard = raw_guard
+	if (chord_lr or just_special_key) and fury >= 100.0:
+		buffer_input("special", 0.20)
+		consume_buffered_input("guard")
+		consume_buffered_input("dodge")
+		_l_chord_timer = 0.0
+		_r_chord_timer = 0.0
+	else:
+		if just_guard:
+			buffer_input("guard", INPUT_BUFFER_WINDOW)
+		if just_dodge:
+			buffer_input("dodge", INPUT_BUFFER_WINDOW)
+		if just_special_key:
+			buffer_input("kick", INPUT_BUFFER_WINDOW)
+	_prev_raw_inputs["guard"] = raw_guard
+	_prev_raw_inputs["dodge"] = raw_dodge
+	_prev_raw_inputs["special_key"] = raw_special_key
+
+	var raw_left: bool = (
+		Input.is_key_pressed(KEY_J) or
+		Input.is_joy_button_pressed(dev, JOY_DPAD_LEFT)
+	)
+	var raw_right: bool = (
+		Input.is_key_pressed(KEY_L) or
+		Input.is_joy_button_pressed(dev, JOY_DPAD_RIGHT)
+	)
+	var joy_x: float = Input.get_joy_axis(dev, JOY_AXIS_0)
+	if joy_x < -0.25:
+		raw_left = true
+	elif joy_x > 0.25:
+		raw_right = true
+
+	var move_x: float = 0.0
+	if raw_left:
+		move_x -= 1.0
+	if raw_right:
+		move_x += 1.0
+	_held_move_x = move_x
+
+	if raw_left and not bool(_prev_raw_inputs.get("move_left", false)):
+		buffer_input("move_left", INPUT_BUFFER_WINDOW)
+	if raw_right and not bool(_prev_raw_inputs.get("move_right", false)):
+		buffer_input("move_right", INPUT_BUFFER_WINDOW)
+	_prev_raw_inputs["move_left"]  = raw_left
+	_prev_raw_inputs["move_right"] = raw_right
+
+	var joy_y: float = Input.get_joy_axis(dev, JOY_AXIS_1)
+	var raw_jump: bool = (
+		Input.is_key_pressed(KEY_I) or
+		Input.is_joy_button_pressed(dev, JOY_DPAD_UP) or
+		joy_y < -0.5
+	)
+	if raw_jump and not bool(_prev_raw_inputs.get("jump", false)):
+		buffer_input("jump", INPUT_BUFFER_WINDOW)
+	_prev_raw_inputs["jump"] = raw_jump
+
+	var raw_basic: bool = (
+		Input.is_key_pressed(KEY_U) or
+		Input.is_joy_button_pressed(dev, btn_square) or
+		Input.is_joy_button_pressed(dev, btn_cross)
+	)
+	var raw_heavy: bool = (
+		Input.is_key_pressed(KEY_O) or
+		Input.is_joy_button_pressed(dev, btn_tri)
+	)
+	var raw_kick: bool = Input.is_joy_button_pressed(dev, btn_circle)
 
 	if raw_basic and not bool(_prev_raw_inputs.get("basic", false)):
 		buffer_input("basic", INPUT_BUFFER_WINDOW)
