@@ -658,7 +658,7 @@ func _setup_fighters() -> void:
 		push_error("[FightArena] Rival no tiene take_damage tras set_script(); Fighter.gd tiene errores.")
 		return
 
-	# Configurar roles: jugador vs IA o J1 vs J2 Local
+	# Configurar roles: jugador vs IA o J1 vs J2 Local (con dispositivos aislados por slot)
 	var gs = get_node_or_null("/root/GameSettings")
 	var enable_p2: bool = (not is_pitch_brawl and gs != null and "p2_enabled" in gs and gs.p2_enabled)
 	player.is_player = true
@@ -666,7 +666,10 @@ func _setup_fighters() -> void:
 	if "player_slot" in player:
 		player.player_slot = 1
 	if "joy_device_id" in player:
-		player.joy_device_id = 0
+		var j1_id: int = 0
+		if gs and gs.has_method("get_player_config"):
+			j1_id = int(gs.get_player_config(1).get("joy_id", 0))
+		player.joy_device_id = j1_id if j1_id >= 0 else 0
 
 	if enable_p2:
 		rival.is_player = true
@@ -677,8 +680,11 @@ func _setup_fighters() -> void:
 	if "player_slot" in rival:
 		rival.player_slot = 2
 	if "joy_device_id" in rival:
-		rival.joy_device_id = 1
-	print("[FightArena] Fighters configurados correctamente: Player(is_player=%s, slot=1) Rival(is_player=%s, is_ai=%s, slot=2)" % [player.is_player, rival.is_player, rival.is_ai])
+		var j2_id: int = 1
+		if gs and gs.has_method("get_player_config"):
+			j2_id = int(gs.get_player_config(2).get("joy_id", 1))
+		rival.joy_device_id = j2_id if j2_id >= 0 else 1
+	print("[FightArena] Fighters configurados correctamente: Player(is_player=%s, slot=1, joy=%d) Rival(is_player=%s, is_ai=%s, slot=2, joy=%d)" % [player.is_player, player.joy_device_id, rival.is_player, rival.is_ai, rival.joy_device_id])
 
 func _on_player_health_changed(new_hp: float, _max_hp: float) -> void:
 	player_hp_bar.value = new_hp

@@ -34,6 +34,7 @@ var current_training_rep: int = 0
 var admin_ai_frozen: bool = false
 var active_match_format: String = "11v11"
 var player2_node = null
+var human_players: Array = []
 
 func _ready() -> void:
 	var am = get_node_or_null("/root/AudioManager")
@@ -317,27 +318,29 @@ func _remove_actor_immediately(node: Node) -> void:
 		node.get_parent().remove_child(node)
 	node.queue_free()
 
-func _spawn_player2_node(same_team: bool) -> KinematicBody:
-	if player2_node and is_instance_valid(player2_node):
-		_remove_actor_immediately(player2_node)
-		player2_node = null
+func _spawn_human_player_node(slot_cfg: Dictionary) -> KinematicBody:
+	var slot_num: int = int(slot_cfg.get("slot", 2))
+	var is_home: bool = (str(slot_cfg.get("team", "away")) == "home")
+	var jid: int = int(slot_cfg.get("joy_id", slot_num - 1))
+	var rcol: Color = slot_cfg.get("ring_color", Color(1.0, 0.24, 0.14, 0.94))
 
-	var p2 = KinematicBody.new()
-	p2.name = "Player2"
+	var p = KinematicBody.new()
+	p.name = "Player%d" % slot_num
 	var player_script = load("res://scripts/Player.gd")
-	p2.set_script(player_script)
-	p2.player_slot = 2
-	p2.joy_device_id = 1
-	p2.is_player_team = same_team
-	p2.facing_direction = Vector3(0.0, 0.0, -1.0) if same_team else Vector3(0.0, 0.0, 1.0)
-	p2.collision_layer = 1
-	p2.collision_mask = 7
+	p.set_script(player_script)
+	p.player_slot = slot_num
+	p.joy_device_id = jid if jid >= 0 else 0
+	p.is_player_team = is_home
+	p.ring_color = rcol
+	p.facing_direction = Vector3(0.0, 0.0, -1.0) if is_home else Vector3(0.0, 0.0, 1.0)
+	p.collision_layer = 1
+	p.collision_mask = 7
 
 	var col = CollisionShape.new()
 	col.name = "CollisionShape"
 	col.shape = shared_shape
 	col.transform = Transform(Basis().rotated(Vector3.RIGHT, deg2rad(90)), Vector3.ZERO)
-	p2.add_child(col)
+	p.add_child(col)
 
 	var ring = MeshInstance.new()
 	ring.name = "IndicatorRing"
@@ -349,12 +352,12 @@ func _spawn_player2_node(same_team: bool) -> KinematicBody:
 	ring.translation = Vector3(0.0, -0.78, 0.0)
 	var rmat = SpatialMaterial.new()
 	rmat.flags_transparent = true
-	rmat.albedo_color = Color(1.0, 0.80, 0.16, 0.94) if same_team else Color(1.0, 0.24, 0.14, 0.94)
+	rmat.albedo_color = rcol
 	rmat.emission_enabled = true
-	rmat.emission = Color(0.85, 0.62, 0.10, 1.0) if same_team else Color(0.85, 0.18, 0.10, 1.0)
+	rmat.emission = Color(rcol.r * 0.8, rcol.g * 0.8, rcol.b * 0.8, 1.0)
 	rmat.emission_energy = 0.65
 	ring.material_override = rmat
-	p2.add_child(ring)
+	p.add_child(ring)
 
 	var kick_area = Area.new()
 	kick_area.name = "KickArea"
@@ -363,23 +366,51 @@ func _spawn_player2_node(same_team: bool) -> KinematicBody:
 	sph.radius = 1.35
 	kshape.shape = sph
 	kick_area.add_child(kshape)
-	p2.add_child(kick_area)
+	p.add_child(kick_area)
 
-	add_child(p2)
-	p2.add_to_group("player2")
-	if same_team:
-		p2.add_to_group("teammates")
+	add_child(p)
+	p.add_to_group("player%d" % slot_num)
+	if is_home:
+		p.add_to_group("teammates")
 	else:
-		p2.add_to_group("opponents")
-	player2_node = p2
-	return p2
+		p.add_to_group("opponents")
+	if slot_num == 2:
+		player2_node = p
+	return p
+
+func _apply_slot_config_to_existing_player(p_node: Node, slot_cfg: Dictionary) -> void:
+	if not p_node or not is_instance_valid(p_node):
+		return
+	var slot_num: int = int(slot_cfg.get("slot", 1))
+	var is_home: bool = (str(slot_cfg.get("team", "home")) == "home")
+	var jid: int = int(slot_cfg.get("joy_id", 0))
+	var rcol: Color = slot_cfg.get("ring_color", Color(0.0, 0.82, 1.0, 0.92))
+	p_node.set("player_slot", slot_num)
+	p_node.set("joy_device_id", jid if jid >= 0 else 0)
+	p_node.set("is_player_team", is_home)
+	p_node.set("ring_color", rcol)
+	p_node.set("facing_direction", Vector3(0.0, 0.0, -1.0) if is_home else Vector3(0.0, 0.0, 1.0))
+	if not is_home:
+		if p_node.is_in_group("teammates"):
+			p_node.remove_from_group("teammates")
+		if not p_node.is_in_group("opponents"):
+			p_node.add_to_group("opponents")
+	var ring = p_node.get_node_or_null("IndicatorRing")
+	if ring and ring is MeshInstance:
+		var mat = ring.material_override if ring.material_override is SpatialMaterial else ring.get_active_material(0)
+		if mat is SpatialMaterial:
+			var dup_m = mat.duplicate()
+			dup_m.albedo_color = rcol
+			if dup_m.emission_enabled:
+				dup_m.emission = Color(rcol.r * 0.8, rcol.g * 0.8, rcol.b * 0.8, 1.0)
+			ring.material_override = dup_m
 
 func ensure_match_roster() -> void:
 	var gs = get_node_or_null("/root/GameSettings")
-	var use_p2: bool = (not is_training_mode and gs != null and "p2_enabled" in gs and gs.p2_enabled)
-	var same_team: bool = (use_p2 and "p2_same_team" in gs and gs.p2_same_team)
+	var is_career: bool = (gs == null or not gs.has_method("is_career_mode") or gs.is_career_mode())
+	var use_local_slots: bool = (not is_training_mode and gs != null and (not is_career or ("p2_enabled" in gs and gs.p2_enabled)))
 
-	if active_match_format == "11v11" and not use_p2:
+	if active_match_format == "11v11" and not use_local_slots:
 		ensure_11v11_roster()
 		return
 
@@ -389,38 +420,57 @@ func ensure_match_roster() -> void:
 		ai_actors.name = "AIActors"
 		add_child(ai_actors)
 
+	# Limpiar humanos adicionales previos (Player2..Player4)
+	for extra_p in get_tree().get_nodes_in_group("player"):
+		if extra_p.name != "Player":
+			_remove_actor_immediately(extra_p)
+	player2_node = null
+	human_players = []
+
+	var enabled_slots: Array = []
+	if use_local_slots and gs and gs.has_method("get_enabled_local_players"):
+		enabled_slots = gs.get_enabled_local_players(4)
+	if enabled_slots.empty():
+		enabled_slots = [{"slot": 1, "enabled": true, "input_type": "keyboard", "joy_id": -1, "team": "home", "control_scheme": "classic", "ring_color": Color(0.0, 0.82, 1.0, 0.92)}]
+
+	var p1_node = get_node_or_null("Player")
+	if p1_node:
+		_apply_slot_config_to_existing_player(p1_node, enabled_slots[0])
+		human_players.append(p1_node)
+	for i in range(1, enabled_slots.size()):
+		var spawned = _spawn_human_player_node(enabled_slots[i])
+		human_players.append(spawned)
+
+	var home_humans: int = 0
+	var away_humans: int = 0
+	for hp in human_players:
+		if "is_player_team" in hp and hp.is_player_team:
+			home_humans += 1
+		else:
+			away_humans += 1
+
 	var target_ally_gk: int = 1
 	var target_rival_gk: int = 1
 	var target_ally_ai: int = 9
 	var target_rival_ai: int = 10
 
 	if active_match_format == "2v2":
-		if use_p2 and same_team:
-			# Co-op 2v2: J1 + J2 vs Rival GK + 1 Rival de campo
-			target_ally_gk = 0
-			target_ally_ai = 0
-			target_rival_gk = 1
-			target_rival_ai = 1
-		elif use_p2:
-			# J1 vs J2 (2v2): Ally GK + J1 vs Rival GK + J2
-			target_ally_gk = 1
-			target_ally_ai = 0
-			target_rival_gk = 1
-			target_rival_ai = 0
-		else:
-			target_ally_gk = 1
-			target_ally_ai = 0
-			target_rival_gk = 1
-			target_rival_ai = 1
+		# 2 jugadores por equipo (si hay 2 humanos en un bando, cubren los 2 puestos; si hay 1 o 0, 1 GK + resto IA)
+		target_ally_gk = 0 if home_humans >= 2 else 1
+		target_rival_gk = 0 if away_humans >= 2 else 1
+		target_ally_ai = int(max(0, 2 - target_ally_gk - home_humans))
+		target_rival_ai = int(max(0, 2 - target_rival_gk - away_humans))
 	elif active_match_format == "5v5":
+		# 1 portero + 4 jugadores de campo por equipo (total 5 vs 5)
 		target_ally_gk = 1
 		target_rival_gk = 1
-		target_ally_ai = 2 if (use_p2 and same_team) else 3
-		target_rival_ai = 3 if (use_p2 and not same_team) else 4
+		target_ally_ai = int(max(0, 4 - home_humans))
+		target_rival_ai = int(max(0, 4 - away_humans))
 	else:
-		# 11v11 con J2
-		target_ally_ai = 8 if (use_p2 and same_team) else 9
-		target_rival_ai = 9 if (use_p2 and not same_team) else 10
+		target_ally_gk = 1
+		target_rival_gk = 1
+		target_ally_ai = int(max(0, 10 - home_humans))
+		target_rival_ai = int(max(0, 10 - away_humans))
 
 	# Ajustar porteros
 	var ally_gks = []
@@ -460,9 +510,6 @@ func ensure_match_roster() -> void:
 		var o_node = _create_player_node("Opponent" + str(opponents.size() + 1), "opponent", false, mat_opponent)
 		ai_actors.add_child(o_node)
 		opponents.append(o_node)
-
-	if use_p2:
-		_spawn_player2_node(same_team)
 
 func ensure_11v11_roster() -> void:
 	var ai_actors = get_node_or_null("AIActors")
@@ -691,17 +738,41 @@ func _place_human_player(p_node: Node, slot_name: String, pos: Vector3) -> void:
 	p_node.global_transform.origin = pos
 
 func apply_formations_2v2() -> void:
-	var p1 = get_node_or_null("Player")
-	var p2 = player2_node if (player2_node and is_instance_valid(player2_node)) else null
-	var p2_ally: bool = (p2 != null and "is_player_team" in p2 and p2.is_player_team)
+	var home_humans: Array = []
+	var away_humans: Array = []
+	for hp in human_players:
+		if not is_instance_valid(hp):
+			continue
+		if "is_player_team" in hp and hp.is_player_team:
+			home_humans.append(hp)
+		else:
+			away_humans.append(hp)
 
-	if p2_ally:
-		_place_human_player(p1, "LST", Vector3(-5.0, 0.8, 1.4))
-		_place_human_player(p2, "RST", Vector3(5.0, 0.8, 1.4))
-	else:
-		_place_human_player(p1, "ST", Vector3(0.0, 0.8, 1.2))
-		if p2:
-			_place_human_player(p2, "ST", Vector3(0.0, 0.8, -3.5))
+	var home_spots = [
+		{"slot": "ST", "pos": Vector3(0.0, 0.8, 1.2)},
+		{"slot": "CB", "pos": Vector3(0.0, 0.8, 14.0)}
+	]
+	if home_humans.size() >= 2:
+		home_spots = [
+			{"slot": "LST", "pos": Vector3(-5.0, 0.8, 1.4)},
+			{"slot": "RST", "pos": Vector3(5.0, 0.8, 1.4)}
+		]
+	var away_spots = [
+		{"slot": "ST", "pos": Vector3(0.0, 0.8, -3.5)},
+		{"slot": "CB", "pos": Vector3(0.0, 0.8, -14.0)}
+	]
+	if away_humans.size() >= 2:
+		away_spots = [
+			{"slot": "LST", "pos": Vector3(-5.0, 0.8, -3.5)},
+			{"slot": "RST", "pos": Vector3(5.0, 0.8, -3.5)}
+		]
+
+	for i in range(home_humans.size()):
+		var sp: Dictionary = home_spots[min(i, home_spots.size() - 1)]
+		_place_human_player(home_humans[i], sp["slot"], sp["pos"])
+	for i in range(away_humans.size()):
+		var sp2: Dictionary = away_spots[min(i, away_spots.size() - 1)]
+		_place_human_player(away_humans[i], sp2["slot"], sp2["pos"])
 
 	for gk in get_tree().get_nodes_in_group("goalkeepers"):
 		if "is_player_team" in gk and gk.is_player_team:
@@ -717,23 +788,38 @@ func apply_formations_2v2() -> void:
 			gk.formation_name = "2v2"
 			gk.global_transform.origin = Vector3(0.0, 0.8, -50.2)
 
+	var ally_ai = _get_field_actors("teammates")
+	for i in range(ally_ai.size()):
+		var tm = ally_ai[i]
+		var sp_a: Dictionary = home_spots[min(home_humans.size() + i, home_spots.size() - 1)]
+		tm.tactical_slot = sp_a["slot"]
+		tm.home_position = sp_a["pos"]
+		tm.initial_position = sp_a["pos"]
+		tm.formation_name = "2v2"
+		tm.global_transform.origin = sp_a["pos"]
+
 	var opps = _get_field_actors("opponents")
 	for i in range(opps.size()):
 		var opp = opps[i]
-		opp.tactical_slot = "ST"
-		opp.home_position = Vector3(0.0, 0.8, -3.5)
-		opp.initial_position = Vector3(0.0, 0.8, -3.5)
+		var sp_o: Dictionary = away_spots[min(away_humans.size() + i, away_spots.size() - 1)]
+		opp.tactical_slot = sp_o["slot"]
+		opp.home_position = sp_o["pos"]
+		opp.initial_position = sp_o["pos"]
 		opp.formation_name = "2v2"
-		opp.global_transform.origin = Vector3(0.0, 0.8, -3.5)
+		opp.global_transform.origin = sp_o["pos"]
 	current_rival_formation = "2v2"
 
 func apply_formations_5v5() -> void:
 	# Formacion 1-2-1 (1 GK + 1 DEF + 2 ALAS + 1 DELANTERO) por equipo
-	var p1 = get_node_or_null("Player")
-	var p2 = player2_node if (player2_node and is_instance_valid(player2_node)) else null
-	var p2_ally: bool = (p2 != null and "is_player_team" in p2 and p2.is_player_team)
-
-	_place_human_player(p1, "ST", Vector3(0.0, 0.8, 0.8))
+	var home_humans: Array = []
+	var away_humans: Array = []
+	for hp in human_players:
+		if not is_instance_valid(hp):
+			continue
+		if "is_player_team" in hp and hp.is_player_team:
+			home_humans.append(hp)
+		else:
+			away_humans.append(hp)
 
 	for gk in get_tree().get_nodes_in_group("goalkeepers"):
 		if "is_player_team" in gk and gk.is_player_team:
@@ -750,46 +836,42 @@ func apply_formations_5v5() -> void:
 			gk.global_transform.origin = Vector3(0.0, 0.8, -50.2)
 
 	var ally_slots = [
-		{"slot": "CB", "pos": Vector3(0.0, 0.8, 22.0)},
+		{"slot": "ST", "pos": Vector3(0.0, 0.8, 0.8)},
+		{"slot": "RW", "pos": Vector3(14.0, 0.8, 10.5)},
 		{"slot": "LW", "pos": Vector3(-14.0, 0.8, 10.5)},
-		{"slot": "RW", "pos": Vector3(14.0, 0.8, 10.5)}
+		{"slot": "CB", "pos": Vector3(0.0, 0.8, 22.0)}
 	]
-	if p2_ally and p2:
-		_place_human_player(p2, "RW", Vector3(14.0, 0.8, 10.5))
-		ally_slots = [
-			{"slot": "CB", "pos": Vector3(0.0, 0.8, 22.0)},
-			{"slot": "LW", "pos": Vector3(-14.0, 0.8, 10.5)}
-		]
+	for i in range(home_humans.size()):
+		var sp_h: Dictionary = ally_slots[min(i, ally_slots.size() - 1)]
+		_place_human_player(home_humans[i], sp_h["slot"], sp_h["pos"])
 	var teammates = _get_field_actors("teammates")
-	for i in range(min(teammates.size(), ally_slots.size())):
+	for i in range(teammates.size()):
 		var tm = teammates[i]
-		tm.tactical_slot = ally_slots[i]["slot"]
-		tm.home_position = ally_slots[i]["pos"]
-		tm.initial_position = ally_slots[i]["pos"]
+		var sp_t: Dictionary = ally_slots[min(home_humans.size() + i, ally_slots.size() - 1)]
+		tm.tactical_slot = sp_t["slot"]
+		tm.home_position = sp_t["pos"]
+		tm.initial_position = sp_t["pos"]
 		tm.formation_name = "1-2-1"
-		tm.global_transform.origin = ally_slots[i]["pos"]
+		tm.global_transform.origin = sp_t["pos"]
 
 	var rival_slots = [
-		{"slot": "CB", "pos": Vector3(0.0, 0.8, -22.0)},
-		{"slot": "LW", "pos": Vector3(-14.0, 0.8, -10.5)},
+		{"slot": "ST", "pos": Vector3(0.0, 0.8, -3.5)},
 		{"slot": "RW", "pos": Vector3(14.0, 0.8, -10.5)},
-		{"slot": "ST", "pos": Vector3(0.0, 0.8, -3.5)}
+		{"slot": "LW", "pos": Vector3(-14.0, 0.8, -10.5)},
+		{"slot": "CB", "pos": Vector3(0.0, 0.8, -22.0)}
 	]
-	if p2 and not p2_ally:
-		_place_human_player(p2, "ST", Vector3(0.0, 0.8, -3.5))
-		rival_slots = [
-			{"slot": "CB", "pos": Vector3(0.0, 0.8, -22.0)},
-			{"slot": "LW", "pos": Vector3(-14.0, 0.8, -10.5)},
-			{"slot": "RW", "pos": Vector3(14.0, 0.8, -10.5)}
-		]
+	for i in range(away_humans.size()):
+		var sp_aw: Dictionary = rival_slots[min(i, rival_slots.size() - 1)]
+		_place_human_player(away_humans[i], sp_aw["slot"], sp_aw["pos"])
 	var opponents = _get_field_actors("opponents")
-	for i in range(min(opponents.size(), rival_slots.size())):
+	for i in range(opponents.size()):
 		var opp = opponents[i]
-		opp.tactical_slot = rival_slots[i]["slot"]
-		opp.home_position = rival_slots[i]["pos"]
-		opp.initial_position = rival_slots[i]["pos"]
+		var sp_o: Dictionary = rival_slots[min(away_humans.size() + i, rival_slots.size() - 1)]
+		opp.tactical_slot = sp_o["slot"]
+		opp.home_position = sp_o["pos"]
+		opp.initial_position = sp_o["pos"]
 		opp.formation_name = "1-2-1"
-		opp.global_transform.origin = rival_slots[i]["pos"]
+		opp.global_transform.origin = sp_o["pos"]
 	current_rival_formation = "1-2-1"
 
 # --- API de Consola Admin F12 ("Modo Director") ---

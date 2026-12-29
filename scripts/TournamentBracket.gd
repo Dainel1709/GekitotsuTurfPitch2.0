@@ -20,6 +20,8 @@ var setup_panel: PanelContainer = null
 var disc_btn: Button = null
 var size_btn: Button = null
 var players_btn: Button = null
+var setup_cards: Array = []
+var setup_warning_lbl: Label = null
 var start_tournament_btn: Button = null
 var back_title_btn: Button = null
 
@@ -36,6 +38,11 @@ func _ready() -> void:
 		am.play_music("menu")
 	_build_setup_ui()
 	_build_bracket_ui()
+	var gs = get_node_or_null("/root/GameSettings")
+	if gs and gs.has_signal("local_devices_changed") and not gs.is_connected("local_devices_changed", self, "_refresh_setup_labels"):
+		gs.connect("local_devices_changed", self, "_refresh_setup_labels")
+	if gs and gs.has_method("refresh_local_input_devices"):
+		gs.refresh_local_input_devices()
 	_refresh_view()
 
 func _input(event) -> void:
@@ -66,79 +73,125 @@ func _build_setup_ui() -> void:
 	setup_panel.anchor_top = 0.5
 	setup_panel.anchor_right = 0.5
 	setup_panel.anchor_bottom = 0.5
-	setup_panel.margin_left = -310.0
-	setup_panel.margin_top = -155.0
-	setup_panel.margin_right = 310.0
-	setup_panel.margin_bottom = 155.0
+	setup_panel.margin_left = -455.0
+	setup_panel.margin_top = -195.0
+	setup_panel.margin_right = 455.0
+	setup_panel.margin_bottom = 195.0
 	setup_panel.add_stylebox_override("panel", _make_card_style(Color(0.0, 0.831, 1.0, 0.92)))
 	body_container.add_child(setup_panel)
 
 	var vbox = VBoxContainer.new()
-	vbox.add_constant_override("separation", 14)
+	vbox.add_constant_override("separation", 10)
 	vbox.alignment = BoxContainer.ALIGN_CENTER
 	setup_panel.add_child(vbox)
 
 	var body_font = preload("res://scenes/fonts/BodyGamesFont.tres")
 	var btn_font = preload("res://scenes/fonts/ButtonRussoFont.tres")
 
-	var row1 = HBoxContainer.new()
-	row1.add_constant_override("separation", 12)
-	vbox.add_child(row1)
-	var lbl1 = Label.new()
-	lbl1.text = "Disciplina:"
-	lbl1.rect_min_size = Vector2(160, 38)
-	lbl1.valign = Label.VALIGN_CENTER
-	lbl1.add_font_override("font", body_font)
-	row1.add_child(lbl1)
+	var top_bar = HBoxContainer.new()
+	top_bar.add_constant_override("separation", 10)
+	vbox.add_child(top_bar)
+
 	disc_btn = Button.new()
 	disc_btn.name = "DisciplineCycleButton"
 	disc_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	disc_btn.rect_min_size = Vector2(300, 40)
-	disc_btn.add_font_override("font", btn_font)
+	disc_btn.rect_min_size = Vector2(260, 38)
+	disc_btn.add_font_override("font", body_font)
 	disc_btn.connect("pressed", self, "_on_cycle_discipline")
-	row1.add_child(disc_btn)
+	top_bar.add_child(disc_btn)
 
-	var row2 = HBoxContainer.new()
-	row2.add_constant_override("separation", 12)
-	vbox.add_child(row2)
-	var lbl2 = Label.new()
-	lbl2.text = "Participantes:"
-	lbl2.rect_min_size = Vector2(160, 38)
-	lbl2.valign = Label.VALIGN_CENTER
-	lbl2.add_font_override("font", body_font)
-	row2.add_child(lbl2)
 	size_btn = Button.new()
 	size_btn.name = "SizeCycleButton"
-	size_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	size_btn.rect_min_size = Vector2(300, 40)
-	size_btn.add_font_override("font", btn_font)
+	size_btn.rect_min_size = Vector2(200, 38)
+	size_btn.add_font_override("font", body_font)
 	size_btn.connect("pressed", self, "_on_cycle_size")
-	row2.add_child(size_btn)
+	top_bar.add_child(size_btn)
 
-	var row3 = HBoxContainer.new()
-	row3.add_constant_override("separation", 12)
-	vbox.add_child(row3)
-	var lbl3 = Label.new()
-	lbl3.text = "Jugadores:"
-	lbl3.rect_min_size = Vector2(160, 38)
-	lbl3.valign = Label.VALIGN_CENTER
-	lbl3.add_font_override("font", body_font)
-	row3.add_child(lbl3)
 	players_btn = Button.new()
 	players_btn.name = "PlayersCycleButton"
-	players_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	players_btn.rect_min_size = Vector2(300, 40)
-	players_btn.add_font_override("font", btn_font)
+	players_btn.rect_min_size = Vector2(240, 38)
+	players_btn.add_font_override("font", body_font)
 	players_btn.connect("pressed", self, "_on_cycle_players")
-	row3.add_child(players_btn)
+	top_bar.add_child(players_btn)
 
-	var hint_lbl = Label.new()
-	hint_lbl.align = Label.ALIGN_CENTER
-	hint_lbl.autowrap = true
-	hint_lbl.add_font_override("font", body_font)
-	hint_lbl.add_color_override("font_color", Color(0.76, 0.86, 0.96, 0.95))
-	hint_lbl.text = "J1: Flechas + Z/X/A/S/Q/W o Mando 0  |  J2: Mando 1 o I/J/K/L + U/O/N/M"
-	vbox.add_child(hint_lbl)
+	# 4 tarjetas de jugadores (J1-J4) para elegir dispositivo, equipo y esquema individual
+	var cards_grid = GridContainer.new()
+	cards_grid.name = "TournamentPlayerCardsGrid"
+	cards_grid.columns = 4
+	cards_grid.add_constant_override("hseparation", 10)
+	cards_grid.add_constant_override("vseparation", 8)
+	cards_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vbox.add_child(cards_grid)
+
+	setup_cards = []
+	var ring_cols = [
+		Color(0.0, 0.82, 1.0, 1.0),
+		Color(1.0, 0.28, 0.20, 1.0),
+		Color(0.20, 0.92, 0.44, 1.0),
+		Color(1.0, 0.84, 0.20, 1.0)
+	]
+	for i in range(4):
+		var slot_num: int = i + 1
+		var card = PanelContainer.new()
+		card.name = "TournamentCardJ%d" % slot_num
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.add_stylebox_override("panel", _make_card_style(ring_cols[i], Color(0.04, 0.06, 0.11, 0.94)))
+		cards_grid.add_child(card)
+
+		var cv = VBoxContainer.new()
+		cv.add_constant_override("separation", 5)
+		card.add_child(cv)
+
+		var hdr = Label.new()
+		hdr.text = "J%d" % slot_num
+		hdr.align = Label.ALIGN_CENTER
+		hdr.add_font_override("font", body_font)
+		hdr.add_color_override("font_color", ring_cols[i])
+		cv.add_child(hdr)
+
+		var dev_btn = Button.new()
+		dev_btn.rect_min_size = Vector2(0, 30)
+		dev_btn.add_font_override("font", body_font)
+		dev_btn.connect("pressed", self, "_on_tourn_card_cycle_device", [slot_num])
+		cv.add_child(dev_btn)
+
+		var team_btn = Button.new()
+		team_btn.rect_min_size = Vector2(0, 28)
+		team_btn.add_font_override("font", body_font)
+		team_btn.connect("pressed", self, "_on_tourn_card_toggle_team", [slot_num])
+		cv.add_child(team_btn)
+
+		var scheme_btn = Button.new()
+		scheme_btn.rect_min_size = Vector2(0, 28)
+		scheme_btn.add_font_override("font", body_font)
+		scheme_btn.connect("pressed", self, "_on_tourn_card_toggle_scheme", [slot_num])
+		cv.add_child(scheme_btn)
+
+		var hint_l = Label.new()
+		hint_l.align = Label.ALIGN_CENTER
+		hint_l.autowrap = true
+		hint_l.add_font_override("font", body_font)
+		hint_l.add_color_override("font_color", Color(0.76, 0.86, 0.96, 0.92))
+		cv.add_child(hint_l)
+
+		setup_cards.append({
+			"slot": slot_num,
+			"card": card,
+			"dev_btn": dev_btn,
+			"team_btn": team_btn,
+			"scheme_btn": scheme_btn,
+			"hint_lbl": hint_l
+		})
+
+	setup_warning_lbl = Label.new()
+	setup_warning_lbl.name = "TournamentWarningLabel"
+	setup_warning_lbl.align = Label.ALIGN_CENTER
+	setup_warning_lbl.autowrap = true
+	setup_warning_lbl.add_font_override("font", body_font)
+	setup_warning_lbl.add_color_override("font_color", Color(1.0, 0.42, 0.32, 1.0))
+	setup_warning_lbl.text = "Conecta al menos 1 mando (1 Mando + Teclado o hasta 4 Mandos)"
+	setup_warning_lbl.visible = false
+	vbox.add_child(setup_warning_lbl)
 
 	var start_row = HBoxContainer.new()
 	start_row.alignment = BoxContainer.ALIGN_CENTER
@@ -147,8 +200,8 @@ func _build_setup_ui() -> void:
 
 	start_tournament_btn = Button.new()
 	start_tournament_btn.name = "StartTournamentButton"
-	start_tournament_btn.text = "Generar Llave"
-	start_tournament_btn.rect_min_size = Vector2(220, 44)
+	start_tournament_btn.text = "Iniciar Partida"
+	start_tournament_btn.rect_min_size = Vector2(220, 40)
 	start_tournament_btn.add_font_override("font", btn_font)
 	start_tournament_btn.connect("pressed", self, "_on_start_tournament_pressed")
 	start_row.add_child(start_tournament_btn)
@@ -218,6 +271,10 @@ func _build_bracket_ui() -> void:
 
 func _refresh_setup_labels() -> void:
 	var cfg: Dictionary = DISCIPLINES[_discipline_idx]
+	var is_fb: bool = (str(cfg["id"]) == "football")
+	var max_slots: int = 4 if is_fb else 2
+	var gs = get_node_or_null("/root/GameSettings")
+
 	if disc_btn:
 		disc_btn.text = "< " + str(cfg["label"]) + " >"
 	if size_btn:
@@ -225,10 +282,54 @@ func _refresh_setup_labels() -> void:
 	if players_btn:
 		if not _two_players:
 			players_btn.text = "< 1 Jugador >"
-		elif str(cfg["id"]) == "football" and _coop_team:
-			players_btn.text = "< 2 Jugadores Local (Coop) >"
+		elif is_fb and _coop_team:
+			players_btn.text = "< Multijugador Local (Coop) >"
 		else:
-			players_btn.text = "< 2 Jugadores Local >"
+			players_btn.text = "< Multijugador Local >"
+
+	for i in range(setup_cards.size()):
+		var c: Dictionary = setup_cards[i]
+		var slot_num: int = int(c["slot"])
+		var show_card: bool = (slot_num <= max_slots) if _two_players else (slot_num == 1)
+		c["card"].visible = show_card
+		if not show_card or not gs:
+			continue
+		var pcfg: Dictionary = gs.get_player_config(slot_num)
+		var is_en: bool = bool(pcfg.get("enabled", false))
+		c["dev_btn"].text = gs.get_local_device_label(pcfg)
+		c["team_btn"].visible = is_fb and _two_players
+		c["team_btn"].disabled = not is_en
+		c["team_btn"].text = "Equipo Azul" if str(pcfg.get("team", "home")) == "home" else "Equipo Rojo"
+		c["scheme_btn"].disabled = not is_en
+		c["scheme_btn"].text = gs.get_local_scheme_label(pcfg)
+		c["hint_lbl"].text = gs.get_local_scheme_hint(pcfg) if is_en else "IA"
+
+	var can_go: bool = true
+	if _two_players and gs and gs.has_method("can_start_local_multiplayer"):
+		can_go = gs.can_start_local_multiplayer(max_slots)
+	if start_tournament_btn:
+		start_tournament_btn.disabled = not can_go
+	if setup_warning_lbl:
+		setup_warning_lbl.visible = not can_go
+
+func _on_tourn_card_cycle_device(slot_num: int) -> void:
+	var gs = get_node_or_null("/root/GameSettings")
+	if gs and gs.has_method("cycle_local_player_device"):
+		gs.cycle_local_player_device(slot_num)
+	_refresh_setup_labels()
+
+func _on_tourn_card_toggle_team(slot_num: int) -> void:
+	var gs = get_node_or_null("/root/GameSettings")
+	var fmt: String = str(DISCIPLINES[_discipline_idx]["format"])
+	if gs and gs.has_method("toggle_local_player_team"):
+		gs.toggle_local_player_team(slot_num, fmt)
+	_refresh_setup_labels()
+
+func _on_tourn_card_toggle_scheme(slot_num: int) -> void:
+	var gs = get_node_or_null("/root/GameSettings")
+	if gs and gs.has_method("toggle_local_player_scheme"):
+		gs.toggle_local_player_scheme(slot_num)
+	_refresh_setup_labels()
 
 func _on_cycle_discipline() -> void:
 	_discipline_idx = (_discipline_idx + 1) % DISCIPLINES.size()

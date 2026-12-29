@@ -23,12 +23,11 @@ var quit_confirm_no_btn = null
 var quit_confirm_yes_btn = null
 var local_mp_panel = null
 var local_mp_mode_btn = null
-var local_mp_side_row = null
-var local_mp_side_btn = null
+var local_mp_cards: Array = []
+var local_mp_warning_lbl = null
 var local_mp_play_btn = null
 var local_mp_back_btn = null
 var _local_mp_mode_idx: int = 0 # 0=Pelea 1v1, 1=Futbol 2v2, 2=Futbol 5v5
-var _local_mp_coop: bool = false
 
 const LOCAL_MP_MODES = [
 	{"id": "fight_1v1", "label": "Pelea 1 vs 1", "format": "11v11", "scene": "res://scenes/FightArena.tscn", "is_football": false},
@@ -71,6 +70,8 @@ func _ready() -> void:
 	var gs = get_node_or_null("/root/GameSettings")
 	if gs and gs.has_signal("input_device_changed") and not gs.is_connected("input_device_changed", self, "_on_input_device_changed"):
 		gs.connect("input_device_changed", self, "_on_input_device_changed")
+	if gs and gs.has_signal("local_devices_changed") and not gs.is_connected("local_devices_changed", self, "_refresh_local_mp_ui"):
+		gs.connect("local_devices_changed", self, "_refresh_local_mp_ui")
 
 func _on_input_device_changed(_dev: String) -> void:
 	_refresh_footer_legend_items()
@@ -301,13 +302,13 @@ func _setup_local_mp_panel() -> void:
 	local_mp_panel.anchor_top = 0.5
 	local_mp_panel.anchor_right = 0.5
 	local_mp_panel.anchor_bottom = 0.5
-	local_mp_panel.margin_left = -310.0
-	local_mp_panel.margin_top = -190.0
-	local_mp_panel.margin_right = 310.0
-	local_mp_panel.margin_bottom = 190.0
+	local_mp_panel.margin_left = -450.0
+	local_mp_panel.margin_top = -255.0
+	local_mp_panel.margin_right = 450.0
+	local_mp_panel.margin_bottom = 255.0
 	local_mp_panel.visible = false
 	var sb = StyleBoxFlat.new()
-	sb.bg_color = Color(0.05, 0.07, 0.12, 0.96)
+	sb.bg_color = Color(0.05, 0.07, 0.12, 0.97)
 	sb.border_color = Color(0.0, 0.831, 1.0, 0.95)
 	sb.border_width_left = 6
 	sb.border_width_top = 1
@@ -315,79 +316,150 @@ func _setup_local_mp_panel() -> void:
 	sb.border_width_bottom = 2
 	sb.corner_radius_top_left = 14
 	sb.corner_radius_bottom_right = 14
-	sb.content_margin_left = 24.0
-	sb.content_margin_right = 24.0
-	sb.content_margin_top = 18.0
-	sb.content_margin_bottom = 18.0
+	sb.content_margin_left = 20.0
+	sb.content_margin_right = 20.0
+	sb.content_margin_top = 16.0
+	sb.content_margin_bottom = 16.0
 	local_mp_panel.add_stylebox_override("panel", sb)
 	layer.add_child(local_mp_panel)
 
 	var vbox = VBoxContainer.new()
-	vbox.add_constant_override("separation", 12)
+	vbox.add_constant_override("separation", 10)
 	local_mp_panel.add_child(vbox)
 
+	var body_font = preload("res://scenes/fonts/BodyGamesFont.tres")
+	var btn_font = preload("res://scenes/fonts/ButtonRussoFont.tres")
+	var sub_font = preload("res://scenes/fonts/MenuSubtitleFont.tres")
+
 	var title_lbl = Label.new()
-	title_lbl.text = "MULTIJUGADOR LOCAL"
+	title_lbl.text = "MULTIJUGADOR LOCAL (HASTA 4 MANDOS)"
 	title_lbl.align = Label.ALIGN_CENTER
-	title_lbl.add_font_override("font", preload("res://scenes/fonts/MenuSubtitleFont.tres"))
+	title_lbl.add_font_override("font", sub_font)
 	title_lbl.add_color_override("font_color", Color(1.0, 0.82, 0.4, 1.0))
 	vbox.add_child(title_lbl)
 
 	var mode_row = HBoxContainer.new()
+	mode_row.alignment = BoxContainer.ALIGN_CENTER
 	mode_row.add_constant_override("separation", 12)
 	vbox.add_child(mode_row)
 	var mode_lbl = Label.new()
 	mode_lbl.text = "Modo:"
-	mode_lbl.rect_min_size = Vector2(140, 36)
+	mode_lbl.rect_min_size = Vector2(90, 34)
 	mode_lbl.valign = Label.VALIGN_CENTER
-	mode_lbl.add_font_override("font", preload("res://scenes/fonts/BodyGamesFont.tres"))
+	mode_lbl.add_font_override("font", body_font)
 	mode_row.add_child(mode_lbl)
 	local_mp_mode_btn = Button.new()
 	local_mp_mode_btn.name = "LocalModeCycleButton"
-	local_mp_mode_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	local_mp_mode_btn.rect_min_size = Vector2(260, 38)
-	local_mp_mode_btn.add_font_override("font", preload("res://scenes/fonts/ButtonRussoFont.tres"))
+	local_mp_mode_btn.rect_min_size = Vector2(300, 36)
+	local_mp_mode_btn.add_font_override("font", btn_font)
 	local_mp_mode_btn.connect("pressed", self, "_on_local_mp_cycle_mode")
 	mode_row.add_child(local_mp_mode_btn)
 
-	local_mp_side_row = HBoxContainer.new()
-	local_mp_side_row.add_constant_override("separation", 12)
-	vbox.add_child(local_mp_side_row)
-	var side_lbl = Label.new()
-	side_lbl.text = "Bando J2:"
-	side_lbl.rect_min_size = Vector2(140, 36)
-	side_lbl.valign = Label.VALIGN_CENTER
-	side_lbl.add_font_override("font", preload("res://scenes/fonts/BodyGamesFont.tres"))
-	local_mp_side_row.add_child(side_lbl)
-	local_mp_side_btn = Button.new()
-	local_mp_side_btn.name = "LocalSideCycleButton"
-	local_mp_side_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	local_mp_side_btn.rect_min_size = Vector2(260, 38)
-	local_mp_side_btn.add_font_override("font", preload("res://scenes/fonts/ButtonRussoFont.tres"))
-	local_mp_side_btn.connect("pressed", self, "_on_local_mp_cycle_side")
-	local_mp_side_row.add_child(local_mp_side_btn)
+	# 4 tarjetas de configuracion por jugador (J1-J4)
+	var cards_grid = GridContainer.new()
+	cards_grid.name = "LocalPlayerCardsGrid"
+	cards_grid.columns = 4
+	cards_grid.add_constant_override("hseparation", 10)
+	cards_grid.add_constant_override("vseparation", 10)
+	cards_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cards_grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vbox.add_child(cards_grid)
 
-	var ctrl_panel = PanelContainer.new()
-	var csb = StyleBoxFlat.new()
-	csb.bg_color = Color(0.03, 0.05, 0.09, 0.90)
-	csb.border_color = Color(1.0, 0.82, 0.35, 0.45)
-	csb.border_width_left = 3
-	csb.corner_radius_top_left = 6
-	csb.corner_radius_bottom_right = 6
-	csb.content_margin_left = 12.0
-	csb.content_margin_right = 12.0
-	csb.content_margin_top = 8.0
-	csb.content_margin_bottom = 8.0
-	ctrl_panel.add_stylebox_override("panel", csb)
-	vbox.add_child(ctrl_panel)
+	local_mp_cards = []
+	var ring_cols = [
+		Color(0.0, 0.82, 1.0, 1.0),
+		Color(1.0, 0.28, 0.20, 1.0),
+		Color(0.20, 0.92, 0.44, 1.0),
+		Color(1.0, 0.84, 0.20, 1.0)
+	]
+	for i in range(4):
+		var slot_num: int = i + 1
+		var card = PanelContainer.new()
+		card.name = "PlayerCardJ%d" % slot_num
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var csb = StyleBoxFlat.new()
+		csb.bg_color = Color(0.04, 0.06, 0.11, 0.94)
+		csb.border_color = ring_cols[i]
+		csb.border_width_top = 4
+		csb.border_width_left = 1
+		csb.border_width_right = 1
+		csb.border_width_bottom = 2
+		csb.corner_radius_top_left = 8
+		csb.corner_radius_bottom_right = 8
+		csb.content_margin_left = 8.0
+		csb.content_margin_right = 8.0
+		csb.content_margin_top = 8.0
+		csb.content_margin_bottom = 8.0
+		card.add_stylebox_override("panel", csb)
+		cards_grid.add_child(card)
 
-	var ctrl_lbl = Label.new()
-	ctrl_lbl.name = "LocalControlsSummaryLabel"
-	ctrl_lbl.autowrap = true
-	ctrl_lbl.add_font_override("font", preload("res://scenes/fonts/BodyGamesFont.tres"))
-	ctrl_lbl.add_color_override("font_color", Color(0.88, 0.94, 1.0, 1.0))
-	ctrl_lbl.text = "CONTROLES LOCALES:\nJ1: Flechas + Z/X/A/S/Q/W o Mando 0\nJ2: Mando 1 o I/J/K/L + U/O/N/M"
-	ctrl_panel.add_child(ctrl_lbl)
+		var cv = VBoxContainer.new()
+		cv.add_constant_override("separation", 6)
+		card.add_child(cv)
+
+		var hdr = Label.new()
+		hdr.text = "JUGADOR %d (J%d)" % [slot_num, slot_num]
+		hdr.align = Label.ALIGN_CENTER
+		hdr.add_font_override("font", body_font)
+		hdr.add_color_override("font_color", ring_cols[i])
+		cv.add_child(hdr)
+
+		var dev_btn = Button.new()
+		dev_btn.name = "DeviceBtnJ%d" % slot_num
+		dev_btn.rect_min_size = Vector2(0, 34)
+		dev_btn.add_font_override("font", body_font)
+		dev_btn.connect("pressed", self, "_on_local_card_cycle_device", [slot_num])
+		cv.add_child(dev_btn)
+
+		var team_btn = Button.new()
+		team_btn.name = "TeamBtnJ%d" % slot_num
+		team_btn.rect_min_size = Vector2(0, 32)
+		team_btn.add_font_override("font", body_font)
+		team_btn.connect("pressed", self, "_on_local_card_toggle_team", [slot_num])
+		cv.add_child(team_btn)
+
+		var scheme_btn = Button.new()
+		scheme_btn.name = "SchemeBtnJ%d" % slot_num
+		scheme_btn.rect_min_size = Vector2(0, 32)
+		scheme_btn.add_font_override("font", body_font)
+		scheme_btn.connect("pressed", self, "_on_local_card_toggle_scheme", [slot_num])
+		cv.add_child(scheme_btn)
+
+		var hint_lbl = Label.new()
+		hint_lbl.name = "SchemeHintJ%d" % slot_num
+		hint_lbl.align = Label.ALIGN_CENTER
+		hint_lbl.autowrap = true
+		hint_lbl.add_font_override("font", body_font)
+		hint_lbl.add_color_override("font_color", Color(0.76, 0.86, 0.96, 0.92))
+		cv.add_child(hint_lbl)
+
+		local_mp_cards.append({
+			"slot": slot_num,
+			"card": card,
+			"dev_btn": dev_btn,
+			"team_btn": team_btn,
+			"scheme_btn": scheme_btn,
+			"hint_lbl": hint_lbl
+		})
+
+	var kb_note = Label.new()
+	kb_note.name = "LocalControlsSummaryLabel"
+	kb_note.align = Label.ALIGN_CENTER
+	kb_note.autowrap = true
+	kb_note.add_font_override("font", body_font)
+	kb_note.add_color_override("font_color", Color(0.84, 0.92, 1.0, 0.95))
+	kb_note.text = "Teclado (max. 1 jugador): Flechas + Z/X/A/S/Q/W  |  Mandos: hasta 4 simultaneos (Mando 0..3)"
+	vbox.add_child(kb_note)
+
+	local_mp_warning_lbl = Label.new()
+	local_mp_warning_lbl.name = "LocalWarningLabel"
+	local_mp_warning_lbl.align = Label.ALIGN_CENTER
+	local_mp_warning_lbl.autowrap = true
+	local_mp_warning_lbl.add_font_override("font", body_font)
+	local_mp_warning_lbl.add_color_override("font_color", Color(1.0, 0.42, 0.32, 1.0))
+	local_mp_warning_lbl.text = "Conecta al menos 1 mando (1 Mando + Teclado o hasta 4 Mandos)"
+	local_mp_warning_lbl.visible = false
+	vbox.add_child(local_mp_warning_lbl)
 
 	var actions_row = HBoxContainer.new()
 	actions_row.alignment = BoxContainer.ALIGN_CENTER
@@ -396,9 +468,9 @@ func _setup_local_mp_panel() -> void:
 
 	local_mp_play_btn = Button.new()
 	local_mp_play_btn.name = "LocalPlayButton"
-	local_mp_play_btn.text = "Jugar"
-	local_mp_play_btn.rect_min_size = Vector2(180, 42)
-	local_mp_play_btn.add_font_override("font", preload("res://scenes/fonts/ButtonRussoFont.tres"))
+	local_mp_play_btn.text = "Iniciar Partida"
+	local_mp_play_btn.rect_min_size = Vector2(210, 42)
+	local_mp_play_btn.add_font_override("font", btn_font)
 	local_mp_play_btn.connect("pressed", self, "_on_local_mp_play_pressed")
 	actions_row.add_child(local_mp_play_btn)
 
@@ -406,23 +478,52 @@ func _setup_local_mp_panel() -> void:
 	local_mp_back_btn.name = "LocalBackButton"
 	local_mp_back_btn.text = "Volver"
 	local_mp_back_btn.rect_min_size = Vector2(180, 42)
-	local_mp_back_btn.add_font_override("font", preload("res://scenes/fonts/ButtonRussoFont.tres"))
+	local_mp_back_btn.add_font_override("font", btn_font)
 	local_mp_back_btn.connect("pressed", self, "_hide_local_mp_panel")
 	actions_row.add_child(local_mp_back_btn)
 
 	_refresh_local_mp_ui()
 
 func _refresh_local_mp_ui() -> void:
+	if not local_mp_panel:
+		return
+	var gs = get_node_or_null("/root/GameSettings")
 	var mode_cfg: Dictionary = LOCAL_MP_MODES[_local_mp_mode_idx]
+	var is_fb: bool = bool(mode_cfg["is_football"])
+	var max_slots: int = 4 if is_fb else 2
+
 	if local_mp_mode_btn:
 		local_mp_mode_btn.text = "< " + str(mode_cfg["label"]) + " >"
-	if local_mp_side_row:
-		local_mp_side_row.visible = bool(mode_cfg["is_football"])
-	if local_mp_side_btn:
-		local_mp_side_btn.text = "Cooperativo (J1 + J2 vs IA)" if _local_mp_coop else "J1 vs J2"
+
+	for i in range(local_mp_cards.size()):
+		var c: Dictionary = local_mp_cards[i]
+		var slot_num: int = int(c["slot"])
+		var card_allowed: bool = (slot_num <= max_slots)
+		c["card"].visible = card_allowed
+		if not card_allowed or not gs:
+			continue
+		var cfg: Dictionary = gs.get_player_config(slot_num)
+		var is_enabled: bool = bool(cfg.get("enabled", false))
+		c["dev_btn"].text = "Disp: " + gs.get_local_device_label(cfg)
+		c["team_btn"].visible = is_fb
+		c["team_btn"].disabled = not is_enabled
+		var is_home: bool = (str(cfg.get("team", "home")) == "home")
+		c["team_btn"].text = "Equipo Azul" if is_home else "Equipo Rojo"
+		c["scheme_btn"].disabled = not is_enabled
+		c["scheme_btn"].text = gs.get_local_scheme_label(cfg)
+		c["hint_lbl"].text = gs.get_local_scheme_hint(cfg) if is_enabled else "Controlado por IA"
+
+	var can_start: bool = gs.can_start_local_multiplayer(max_slots) if (gs and gs.has_method("can_start_local_multiplayer")) else false
+	if local_mp_play_btn:
+		local_mp_play_btn.disabled = not can_start
+	if local_mp_warning_lbl:
+		local_mp_warning_lbl.visible = not can_start
 
 func _on_LocalMultiplayerButton_pressed() -> void:
 	_setup_local_mp_panel()
+	var gs = get_node_or_null("/root/GameSettings")
+	if gs and gs.has_method("refresh_local_input_devices"):
+		gs.refresh_local_input_devices()
 	_refresh_local_mp_ui()
 	if local_mp_panel:
 		local_mp_panel.visible = true
@@ -438,15 +539,34 @@ func _on_local_mp_cycle_mode() -> void:
 	_local_mp_mode_idx = (_local_mp_mode_idx + 1) % LOCAL_MP_MODES.size()
 	_refresh_local_mp_ui()
 
-func _on_local_mp_cycle_side() -> void:
-	_local_mp_coop = not _local_mp_coop
+func _on_local_card_cycle_device(slot_num: int) -> void:
+	var gs = get_node_or_null("/root/GameSettings")
+	if gs and gs.has_method("cycle_local_player_device"):
+		gs.cycle_local_player_device(slot_num)
+	_refresh_local_mp_ui()
+
+func _on_local_card_toggle_team(slot_num: int) -> void:
+	var gs = get_node_or_null("/root/GameSettings")
+	var fmt: String = str(LOCAL_MP_MODES[_local_mp_mode_idx]["format"])
+	if gs and gs.has_method("toggle_local_player_team"):
+		gs.toggle_local_player_team(slot_num, fmt)
+	_refresh_local_mp_ui()
+
+func _on_local_card_toggle_scheme(slot_num: int) -> void:
+	var gs = get_node_or_null("/root/GameSettings")
+	if gs and gs.has_method("toggle_local_player_scheme"):
+		gs.toggle_local_player_scheme(slot_num)
 	_refresh_local_mp_ui()
 
 func _on_local_mp_play_pressed() -> void:
 	var mode_cfg: Dictionary = LOCAL_MP_MODES[_local_mp_mode_idx]
+	var is_fb: bool = bool(mode_cfg["is_football"])
+	var max_slots: int = 4 if is_fb else 2
 	var gs = get_node_or_null("/root/GameSettings")
-	if gs and gs.has_method("configure_local_multiplayer"):
-		gs.configure_local_multiplayer(str(mode_cfg["format"]), _local_mp_coop if bool(mode_cfg["is_football"]) else false)
+	if gs and gs.has_method("configure_local_multiplayer_slots"):
+		if not gs.configure_local_multiplayer_slots(str(mode_cfg["format"]), max_slots):
+			_refresh_local_mp_ui()
+			return
 	var target_scene: String = str(mode_cfg["scene"])
 	if gs and gs.has_method("transition_to_scene"):
 		gs.transition_to_scene(target_scene, Color(0.0, 0.83, 1.0, 1.0))

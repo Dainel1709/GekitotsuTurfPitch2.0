@@ -27,6 +27,7 @@ export(Vector3) var home_position: Vector3 = Vector3(0.0, 0.8, 0.6)
 export(int) var player_slot: int = 1
 export(int) var joy_device_id: int = 0
 export(bool) var is_player_team: bool = true
+var ring_color: Color = Color(0.0, 0.82, 1.0, 0.85)
 
 # Configuración de Disparo y Balón
 export var fallback_base_kick_force: float = 23.0
@@ -261,41 +262,38 @@ func _physics_process(delta: float) -> void:
 	if foul_cooldown > 0.0:
 		foul_cooldown = max(0.0, foul_cooldown - delta)
 
-	# 2. Captura de Movimiento (J1: Exclusivo Flechas + Mando 0 | J2: I/J/K/L + Mando 1)
+	# 2. Captura de Movimiento aislada por slot (Teclado: Flechas sin WASD | Mando: solo joy_id asignado)
+	var iso: Dictionary = _get_input_isolation()
+	var allow_kb: bool = bool(iso["allow_kb"])
+	var allow_joy: bool = bool(iso["allow_joy"])
+	var dev: int = int(iso["joy_id"])
 	var input_2d := Vector2.ZERO
 
-	if player_slot == 2:
-		if Input.is_key_pressed(KEY_I) or Input.is_joy_button_pressed(joy_device_id, JOY_DPAD_UP):
-			input_2d.y -= 1.0
-		if Input.is_key_pressed(KEY_K) or Input.is_joy_button_pressed(joy_device_id, JOY_DPAD_DOWN):
-			input_2d.y += 1.0
-		if Input.is_key_pressed(KEY_J) or Input.is_joy_button_pressed(joy_device_id, JOY_DPAD_LEFT):
-			input_2d.x -= 1.0
-		if Input.is_key_pressed(KEY_L) or Input.is_joy_button_pressed(joy_device_id, JOY_DPAD_RIGHT):
-			input_2d.x += 1.0
-		var j2_x = Input.get_joy_axis(joy_device_id, JOY_AXIS_0)
-		var j2_y = Input.get_joy_axis(joy_device_id, JOY_AXIS_1)
-		if abs(j2_x) > 0.2:
-			input_2d.x = j2_x
-		if abs(j2_y) > 0.2:
-			input_2d.y = j2_y
-	else:
-		if Input.is_action_pressed("psp_up") or Input.is_key_pressed(KEY_UP):
-			input_2d.y -= 1.0
-		if Input.is_action_pressed("psp_down") or Input.is_key_pressed(KEY_DOWN):
-			input_2d.y += 1.0
-		if Input.is_action_pressed("psp_left") or Input.is_key_pressed(KEY_LEFT):
-			input_2d.x -= 1.0
-		if Input.is_action_pressed("psp_right") or Input.is_key_pressed(KEY_RIGHT):
-			input_2d.x += 1.0
-
-		# Lectura del joystick analógico del gamepad
-		var joy_x = Input.get_joy_axis(joy_device_id, JOY_AXIS_0)
-		var joy_y = Input.get_joy_axis(joy_device_id, JOY_AXIS_1)
-		if abs(joy_x) > 0.2:
-			input_2d.x = joy_x
-		if abs(joy_y) > 0.2:
-			input_2d.y = joy_y
+	if bool(iso["enabled"]):
+		if allow_kb:
+			if Input.is_key_pressed(KEY_UP):
+				input_2d.y -= 1.0
+			if Input.is_key_pressed(KEY_DOWN):
+				input_2d.y += 1.0
+			if Input.is_key_pressed(KEY_LEFT):
+				input_2d.x -= 1.0
+			if Input.is_key_pressed(KEY_RIGHT):
+				input_2d.x += 1.0
+		if allow_joy:
+			if Input.is_joy_button_pressed(dev, JOY_DPAD_UP):
+				input_2d.y -= 1.0
+			if Input.is_joy_button_pressed(dev, JOY_DPAD_DOWN):
+				input_2d.y += 1.0
+			if Input.is_joy_button_pressed(dev, JOY_DPAD_LEFT):
+				input_2d.x -= 1.0
+			if Input.is_joy_button_pressed(dev, JOY_DPAD_RIGHT):
+				input_2d.x += 1.0
+			var joy_x = Input.get_joy_axis(dev, JOY_AXIS_0)
+			var joy_y = Input.get_joy_axis(dev, JOY_AXIS_1)
+			if abs(joy_x) > 0.2:
+				input_2d.x = joy_x
+			if abs(joy_y) > 0.2:
+				input_2d.y = joy_y
 
 	# Normalizar input diagonal
 	if input_2d.length_squared() > 1.0:
@@ -382,15 +380,12 @@ func _physics_process(delta: float) -> void:
 				prev_btn_triangle = tri_down
 				return
 
-	# Botón R: Correr (Sprint) / Esprintar -> J1: W | R1 (0) ; J2: N | R1 (1)
+	# Botón R (Sprint) y Botón L (Pedir balón / Control orientado) aislados por dispositivo
 	var cur_btn_r: bool = false
 	var cur_btn_l: bool = false
-	if player_slot == 2:
-		cur_btn_r = Input.is_key_pressed(KEY_N) or Input.is_joy_button_pressed(joy_device_id, JOY_BUTTON_5)
-		cur_btn_l = Input.is_joy_button_pressed(joy_device_id, JOY_BUTTON_4)
-	else:
-		cur_btn_r = Input.is_action_pressed("psp_r") or Input.is_key_pressed(KEY_W) or Input.is_joy_button_pressed(joy_device_id, JOY_BUTTON_5)
-		cur_btn_l = Input.is_action_pressed("psp_l") or Input.is_key_pressed(KEY_Q) or Input.is_joy_button_pressed(joy_device_id, JOY_BUTTON_4)
+	if bool(iso["enabled"]):
+		cur_btn_r = (allow_kb and Input.is_key_pressed(KEY_W)) or (allow_joy and Input.is_joy_button_pressed(dev, JOY_BUTTON_5))
+		cur_btn_l = (allow_kb and Input.is_key_pressed(KEY_Q)) or (allow_joy and Input.is_joy_button_pressed(dev, JOY_BUTTON_4))
 
 	# Detección de flanco de ambos gatillos a la vez (Q + W / L1 + R1) para iniciar Duelo en Cancha
 	var both_triggers: bool = cur_btn_l and cur_btn_r
@@ -430,10 +425,8 @@ func _physics_process(delta: float) -> void:
 			_toggle_opponents_freeze(pulse_freeze)
 		prev_key_f = cur_key_f
 
-	# 4. Procesamiento de acciones PPSSPP (Cruz, Círculo, Triángulo, Cuadrado) o J2 Local
-	if player_slot == 2:
-		_handle_p2_actions(delta)
-	else:
+	# 4. Procesamiento de acciones PPSSPP aisladas por slot y esquema individual
+	if bool(iso["enabled"]):
 		_handle_ppsspp_actions(delta)
 
 	# 5. Cálculo de velocidad y estamina unificada
@@ -810,9 +803,12 @@ func _update_indicator_ring_color() -> void:
 	var mat = ring.material_override if ring.material_override is SpatialMaterial else ring.get_active_material(0)
 	if not (mat is SpatialMaterial):
 		return
-	var target_col = Color(0.0, 0.82, 1.0, 0.85)
-	if player_slot == 2:
-		target_col = Color(1.0, 0.80, 0.16, 0.94) if is_player_team else Color(1.0, 0.24, 0.14, 0.94)
+	var target_col = ring_color
+	var gs_ring = get_node_or_null("/root/GameSettings")
+	if gs_ring and gs_ring.has_method("get_player_config") and (player_slot > 1 or (gs_ring.has_method("is_career_mode") and not gs_ring.is_career_mode())):
+		var rcfg: Dictionary = gs_ring.get_player_config(player_slot)
+		if rcfg.has("ring_color"):
+			target_col = rcfg["ring_color"]
 	var target_scale = Vector3.ONE
 	if is_charging and shot_charge > 0.02:
 		var pulse = 1.0 + shot_charge * 0.42 + sin(OS.get_ticks_msec() * 0.018) * 0.08 * shot_charge
@@ -1020,8 +1016,31 @@ func _execute_knock_on() -> void:
 	add_fury(14.0 * fury_gain_mult)
 	print("[Player] ¡Autopase largo (Knock-on) con doble toque en W / R1! Velocidad: ", knock_speed, " | Boost activo")
 
+func get_slot_config() -> Dictionary:
+	var gs = get_node_or_null("/root/GameSettings")
+	if gs and gs.has_method("get_player_config"):
+		return gs.get_player_config(player_slot)
+	return {"slot": player_slot, "enabled": true, "input_type": "keyboard", "joy_id": joy_device_id, "team": "home", "control_scheme": "classic", "ring_color": ring_color}
+
+func _get_input_isolation() -> Dictionary:
+	var gs = get_node_or_null("/root/GameSettings")
+	if gs and gs.has_method("get_player_config") and (player_slot > 1 or (gs.has_method("is_career_mode") and not gs.is_career_mode())):
+		var cfg: Dictionary = gs.get_player_config(player_slot)
+		var itype: String = str(cfg.get("input_type", "none"))
+		var en: bool = bool(cfg.get("enabled", false)) and itype != "none"
+		return {
+			"enabled": en,
+			"allow_kb": en and itype == "keyboard",
+			"allow_joy": en and itype == "joypad",
+			"joy_id": int(cfg.get("joy_id", joy_device_id))
+		}
+	return {"enabled": true, "allow_kb": true, "allow_joy": true, "joy_id": joy_device_id}
+
 func _get_control_scheme() -> int:
 	var gs = get_node_or_null("/root/GameSettings")
+	if gs and gs.has_method("get_player_config") and (player_slot > 1 or (gs.has_method("is_career_mode") and not gs.is_career_mode())):
+		var cfg: Dictionary = gs.get_player_config(player_slot)
+		return 1 if str(cfg.get("control_scheme", "classic")) == "alternative" else 0
 	if gs and gs.has_method("get_control_scheme"):
 		return gs.get_control_scheme()
 	return 0 # 0 = FIFA_CLASSIC, 1 = PES_ALTERNATIVE
@@ -1029,13 +1048,19 @@ func _get_control_scheme() -> int:
 func _handle_ppsspp_actions(delta: float) -> void:
 	var scheme = _get_control_scheme()
 	var gs = get_node_or_null("/root/GameSettings")
-	var btn_cross = gs.get_button_cross(0) if (gs and gs.has_method("get_button_cross")) else JOY_BUTTON_0
-	var btn_circle = gs.get_button_circle(0) if (gs and gs.has_method("get_button_circle")) else JOY_BUTTON_1
-	var btn_square = gs.get_button_square(0) if (gs and gs.has_method("get_button_square")) else JOY_BUTTON_2
-	var btn_triangle = gs.get_button_triangle(0) if (gs and gs.has_method("get_button_triangle")) else JOY_BUTTON_3
+	var iso: Dictionary = _get_input_isolation()
+	if not bool(iso["enabled"]):
+		return
+	var allow_kb: bool = bool(iso["allow_kb"])
+	var allow_joy: bool = bool(iso["allow_joy"])
+	var dev: int = int(iso["joy_id"])
+	var btn_cross = gs.get_button_cross(dev) if (allow_joy and gs and gs.has_method("get_button_cross")) else JOY_BUTTON_0
+	var btn_circle = gs.get_button_circle(dev) if (allow_joy and gs and gs.has_method("get_button_circle")) else JOY_BUTTON_1
+	var btn_square = gs.get_button_square(dev) if (allow_joy and gs and gs.has_method("get_button_square")) else JOY_BUTTON_2
+	var btn_triangle = gs.get_button_triangle(dev) if (allow_joy and gs and gs.has_method("get_button_triangle")) else JOY_BUTTON_3
 
-	# --- 1. Botón X (Cruz): Pase Corto sensible a carga (con balón) / Robo-Entrada inmediato (sin balón) -> Tecla Z | X (PS) / A (Xbox) ---
-	var cur_btn_cross = Input.is_action_pressed("psp_cross") or Input.is_key_pressed(KEY_Z) or Input.is_joy_button_pressed(0, btn_cross)
+	# --- 1. Botón X (Cruz): Pase Corto sensible a carga (con balón) / Robo-Entrada inmediato (sin balón) ---
+	var cur_btn_cross = (allow_kb and Input.is_key_pressed(KEY_Z)) or (allow_joy and Input.is_joy_button_pressed(dev, btn_cross))
 	var cross_just_pressed: bool = cur_btn_cross and not prev_btn_cross
 	if is_charging_pass:
 		if cur_btn_cross:
@@ -1063,8 +1088,8 @@ func _handle_ppsspp_actions(delta: float) -> void:
 			_execute_tackle()
 	prev_btn_cross = cur_btn_cross
 
-	# --- 2. Botón Δ (Triángulo): Pase en profundidad sensible a carga -> Tecla S | Δ (PS) / Y (Xbox) ---
-	var cur_btn_triangle = Input.is_action_pressed("psp_triangle") or Input.is_key_pressed(KEY_S) or Input.is_joy_button_pressed(0, btn_triangle)
+	# --- 2. Botón Δ (Triángulo): Pase en profundidad sensible a carga ---
+	var cur_btn_triangle = (allow_kb and Input.is_key_pressed(KEY_S)) or (allow_joy and Input.is_joy_button_pressed(dev, btn_triangle))
 	if cur_btn_triangle and not is_charging and not is_charging_lob and not is_charging_pass and (is_charging_through or _can_kick_ball()):
 		is_charging_through = true
 		through_charge = min(1.0, through_charge + through_charge_speed * delta)
@@ -1085,13 +1110,13 @@ func _handle_ppsspp_actions(delta: float) -> void:
 	prev_btn_triangle = cur_btn_triangle
 
 	# --- 3. Botón O (Círculo): Tecla X | O (PS) / B (Xbox) ---
-	var raw_circle_pressed = Input.is_action_pressed("psp_circle") or Input.is_key_pressed(KEY_X) or Input.is_joy_button_pressed(0, btn_circle)
+	var raw_circle_pressed = (allow_kb and Input.is_key_pressed(KEY_X)) or (allow_joy and Input.is_joy_button_pressed(dev, btn_circle))
 
 	# --- 4. Botón □ (Cuadrado): Tecla A | □ (PS) / X (Xbox) ---
-	var raw_square_pressed = Input.is_action_pressed("psp_square") or Input.is_key_pressed(KEY_A) or Input.is_joy_button_pressed(0, btn_square)
+	var raw_square_pressed = (allow_kb and Input.is_key_pressed(KEY_A)) or (allow_joy and Input.is_joy_button_pressed(dev, btn_square))
 	
 	# --- Comprobación de Tiro Especial (Gekitotsu Shot: L + Disparo con Furia 100%) ---
-	var cur_btn_l: bool = Input.is_action_pressed("psp_l") or Input.is_key_pressed(KEY_Q) or Input.is_joy_button_pressed(0, JOY_BUTTON_4)
+	var cur_btn_l: bool = (allow_kb and Input.is_key_pressed(KEY_Q)) or (allow_joy and Input.is_joy_button_pressed(dev, JOY_BUTTON_4))
 	if cur_btn_l and fury >= 100.0 and _can_kick_ball():
 		var special_triggered: bool = false
 		if scheme == 0:
@@ -1163,77 +1188,6 @@ func _handle_ppsspp_actions(delta: float) -> void:
 			_execute_kick()
 			is_charging = false
 			shot_charge = 0.0
-
-# Controles dedicados para Jugador 2 Local (Mando 1 o Teclado I/J/K/L + U/O/N/M)
-func _handle_p2_actions(delta: float) -> void:
-	var gs = get_node_or_null("/root/GameSettings")
-	var dev: int = joy_device_id
-	var btn_cross = gs.get_button_cross(dev) if (gs and gs.has_method("get_button_cross")) else JOY_BUTTON_0
-	var btn_circle = gs.get_button_circle(dev) if (gs and gs.has_method("get_button_circle")) else JOY_BUTTON_1
-	var btn_square = gs.get_button_square(dev) if (gs and gs.has_method("get_button_square")) else JOY_BUTTON_2
-	var btn_triangle = gs.get_button_triangle(dev) if (gs and gs.has_method("get_button_triangle")) else JOY_BUTTON_3
-
-	# U / Cruz (Mando 1): Pase corto (con balon) o Robo/Entrada (sin balon)
-	var cur_pass: bool = Input.is_key_pressed(KEY_U) or Input.is_joy_button_pressed(dev, btn_cross)
-	var pass_just: bool = cur_pass and not prev_btn_cross
-	if is_charging_pass:
-		if cur_pass:
-			pass_charge = min(1.0, pass_charge + pass_charge_speed * delta)
-			if pass_charge >= 1.0:
-				_pass_full_hold_timer += delta
-				if _pass_full_hold_timer >= 0.16:
-					_execute_short_pass(pass_charge)
-					is_charging_pass = false
-					pass_charge = 0.0
-					_pass_full_hold_timer = 0.0
-		else:
-			_execute_short_pass(pass_charge)
-			is_charging_pass = false
-			pass_charge = 0.0
-			_pass_full_hold_timer = 0.0
-	elif pass_just:
-		if (is_dribbling or is_ball_controlled or _can_kick_ball()) and not is_charging and not is_charging_lob:
-			is_charging_pass = true
-			pass_charge = min(1.0, pass_charge_speed * delta)
-			_pass_full_hold_timer = 0.0
-		elif not (is_dribbling or is_ball_controlled):
-			_execute_tackle()
-	prev_btn_cross = cur_pass
-
-	# M / Cuadrado / Triangulo (Mando 1): Tiro Especial (si Furia 100%) o Centro/Pase bombeado
-	var cur_special_or_lob: bool = Input.is_key_pressed(KEY_M) or Input.is_joy_button_pressed(dev, btn_square) or Input.is_joy_button_pressed(dev, btn_triangle)
-	var spec_just: bool = cur_special_or_lob and not prev_btn_square
-	prev_btn_square = cur_special_or_lob
-	if spec_just and fury >= 100.0 and _can_kick_ball():
-		_reset_action_charges()
-		_execute_special_shot()
-		return
-	if cur_special_or_lob and not is_charging and not is_charging_pass and (is_charging_lob or _can_kick_ball()):
-		is_charging_lob = true
-		lob_charge = min(1.0, lob_charge + lob_charge_speed * delta)
-		if lob_charge >= 1.0:
-			_lob_full_hold_timer += delta
-			if _lob_full_hold_timer >= 0.16:
-				_execute_lob_pass(lob_charge)
-				is_charging_lob = false
-				lob_charge = 0.0
-				_lob_full_hold_timer = 0.0
-	elif is_charging_lob:
-		_execute_lob_pass(lob_charge)
-		is_charging_lob = false
-		lob_charge = 0.0
-		_lob_full_hold_timer = 0.0
-
-	# O / Circulo (Mando 1): Disparo / Remate con carga
-	var cur_shoot: bool = Input.is_key_pressed(KEY_O) or Input.is_joy_button_pressed(dev, btn_circle)
-	prev_btn_circle = cur_shoot
-	if cur_shoot and not is_charging_pass and not is_charging_lob:
-		is_charging = true
-		shot_charge = min(1.0, shot_charge + charge_speed * delta)
-	elif is_charging:
-		_execute_kick()
-		is_charging = false
-		shot_charge = 0.0
 
 func _get_action_direction() -> Vector3:
 	var dir = Vector3(facing_direction.x, 0.0, facing_direction.z)
@@ -2508,7 +2462,7 @@ func _start_pitch_brawl_overlay(rival):
 	var vp = Viewport.new()
 	vp.name = "BrawlViewport"
 	vp.pause_mode = Node.PAUSE_MODE_PROCESS
-	vp.transparent_bg = false
+	vp.transparent_bg = true
 	vp.own_world = true
 	vp.disable_3d = true
 	vp.hdr = false

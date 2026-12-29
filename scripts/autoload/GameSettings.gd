@@ -2,6 +2,7 @@ extends Node
 
 signal input_device_changed(device_name)
 signal graphics_quality_changed(mode)
+signal local_devices_changed()
 
 enum ControlScheme {
 	FIFA_CLASSIC = 0,
@@ -53,6 +54,9 @@ var match_format: String = "11v11" # "11v11", "5v5" o "2v2"
 var p2_enabled: bool = false
 var p2_same_team: bool = false
 var tournament_state: Dictionary = {}
+var local_players: Array = []
+var _simulated_connected_joypads: Array = []
+var _use_simulated_joypads: bool = false
 var red_cards_total: int = 0
 var suspended_next_match: bool = false
 var player_name: String = "Ryu"
@@ -109,6 +113,8 @@ func _ready() -> void:
 		last_input_device = "GAMEPAD"
 	update_controller_support(0)
 	load_progress()
+	_init_local_players()
+	refresh_local_input_devices()
 	apply_audio_and_display_settings()
 
 func _input(event: InputEvent) -> void:
@@ -278,6 +284,273 @@ func reset_save() -> void:
 
 # --- Estado Global de Modos de Juego (Carrera / Multijugador Local / Torneo) ---
 
+const LOCAL_PLAYER_RING_COLORS = [
+	Color(0.0, 0.82, 1.0, 0.92),   # J1: Azul
+	Color(1.0, 0.24, 0.16, 0.94),  # J2: Rojo
+	Color(0.18, 0.92, 0.42, 0.94), # J3: Verde
+	Color(1.0, 0.84, 0.18, 0.95)   # J4: Amarillo / Dorado
+]
+
+func _init_local_players() -> void:
+	if local_players.size() == 4:
+		return
+	local_players = []
+	var j1_scheme: String = "alternative" if current_control_scheme == ControlScheme.PES_ALTERNATIVE else "classic"
+	var default_teams = ["home", "away", "home", "away"]
+	for i in range(4):
+		local_players.append({
+			"slot": i + 1,
+			"enabled": (i == 0),
+			"input_type": "keyboard" if i == 0 else "none",
+			"joy_id": -1,
+			"team": default_teams[i],
+			"control_scheme": j1_scheme if i == 0 else "classic",
+			"ring_color": LOCAL_PLAYER_RING_COLORS[i]
+		})
+
+func set_simulated_connected_joypads(joy_ids: Array) -> void:
+	_use_simulated_joypads = true
+	_simulated_connected_joypads = []
+	for jid in joy_ids:
+		var iv: int = int(jid)
+		if iv >= 0 and iv <= 3 and not (iv in _simulated_connected_joypads):
+			_simulated_connected_joypads.append(iv)
+	refresh_local_input_devices()
+
+func clear_simulated_connected_joypads() -> void:
+	_use_simulated_joypads = false
+	_simulated_connected_joypads = []
+	refresh_local_input_devices()
+
+func get_connected_local_joypads() -> Array:
+	if _use_simulated_joypads:
+		return _simulated_connected_joypads.duplicate()
+	var res: Array = []
+	for jid in Input.get_connected_joypads():
+		var iv: int = int(jid)
+		if iv >= 0 and iv <= 3 and not (iv in res):
+			res.append(iv)
+	return res
+
+func refresh_local_input_devices() -> void:
+	_init_local_players()
+	var connected: Array = get_connected_local_joypads()
+	var used_keyboard: bool = false
+	var used_joys: Array = []
+
+	# 1. Validar asignaciones actuales y eliminar cualquier duplicado o mando desconectado
+	for i in range(4):
+		var cfg: Dictionary = local_players[i]
+		var itype: String = str(cfg.get("input_type", "none"))
+		var jid: int = int(cfg.get("joy_id", -1))
+		if not bool(cfg.get("enabled", false)) or itype == "none":
+			cfg["enabled"] = false
+			cfg["input_type"] = "none"
+			cfg["joy_id"] = -1
+		elif itype == "keyboard":
+			if used_keyboard:
+				cfg["enabled"] = false
+				cfg["input_type"] = "none"
+				cfg["joy_id"] = -1
+			else:
+				used_keyboard = true
+				cfg["joy_id"] = -1
+		elif itype == "joypad":
+			if (jid in connected) and not (jid in used_joys):
+				used_joys.append(jid)
+			else:
+				cfg["enabled"] = false
+				cfg["input_type"] = "none"
+				cfg["joy_id"] = -1
+		local_players[i] = cfg
+
+	# 2. Garantizar que J1 tenga un dispositivo si no tiene ninguno asignado
+	if not bool(local_players[0]["enabled"]):
+		if not used_keyboard:
+			local_players[0]["enabled"] = true
+			local_players[0]["input_type"] = "keyboard"
+			local_players[0]["joy_id"] = -1
+			used_keyboard = true
+		elif connected.size() > 0:
+			for cid in connected:
+				if not (cid in used_joys):
+					local_players[0]["enabled"] = true
+					local_players[0]["input_type"] = "joypad"
+					local_players[0]["joy_id"] = cid
+					used_joys.append(cid)
+					break
+
+	# 3. Auto-asignar mandos recién conectados a slots libres si hay menos de 2 jugadores activos
+	for cid in connected:
+		if cid in used_joys:
+			continue
+		for i in range(4):
+			if not bool(local_players[i]["enabled"]):
+				local_players[i]["enabled"] = true
+				local_players[i]["input_type"] = "joypad"
+				local_players[i]["joy_id"] = cid
+				used_joys.append(cid)
+				break
+
+	# Sincronizar control_scheme global con J1
+	local_players[0]["control_scheme"] = "alternative" if current_control_scheme == ControlScheme.PES_ALTERNATIVE else "classic"
+	emit_signal("local_devices_changed")
+
+func get_player_config(slot: int) -> Dictionary:
+	_init_local_players()
+	var idx: int = int(clamp(slot - 1, 0, 3))
+	return local_players[idx]
+
+func get_enabled_local_players(max_slots: int = 4) -> Array:
+	_init_local_players()
+	var limit: int = int(clamp(max_slots, 1, 4))
+	var res: Array = []
+	for i in range(limit):
+		var cfg: Dictionary = local_players[i]
+		if bool(cfg.get("enabled", false)) and str(cfg.get("input_type", "none")) != "none":
+			res.append(cfg)
+	return res
+
+func can_start_local_multiplayer(max_slots: int = 4) -> bool:
+	_init_local_players()
+	var limit: int = int(clamp(max_slots, 2, 4))
+	var connected: Array = get_connected_local_joypads()
+	var used_keyboard: bool = false
+	var used_joys: Array = []
+	var valid_count: int = 0
+	for i in range(limit):
+		var cfg: Dictionary = local_players[i]
+		if not bool(cfg.get("enabled", false)):
+			continue
+		var itype: String = str(cfg.get("input_type", "none"))
+		var jid: int = int(cfg.get("joy_id", -1))
+		if itype == "keyboard":
+			if used_keyboard:
+				return false
+			used_keyboard = true
+			valid_count += 1
+		elif itype == "joypad":
+			if not (jid in connected) or (jid in used_joys):
+				return false
+			used_joys.append(jid)
+			valid_count += 1
+	return valid_count >= 2
+
+func set_local_player_device(slot: int, input_type: String, joy_id: int = -1) -> bool:
+	_init_local_players()
+	var idx: int = int(clamp(slot - 1, 0, 3))
+	if input_type == "none":
+		local_players[idx]["enabled"] = false
+		local_players[idx]["input_type"] = "none"
+		local_players[idx]["joy_id"] = -1
+		emit_signal("local_devices_changed")
+		return true
+	if input_type == "keyboard":
+		for i in range(4):
+			if i != idx and bool(local_players[i]["enabled"]) and str(local_players[i]["input_type"]) == "keyboard":
+				return false
+		local_players[idx]["enabled"] = true
+		local_players[idx]["input_type"] = "keyboard"
+		local_players[idx]["joy_id"] = -1
+		emit_signal("local_devices_changed")
+		return true
+	if input_type == "joypad":
+		var connected: Array = get_connected_local_joypads()
+		if not (joy_id in connected):
+			return false
+		for i in range(4):
+			if i != idx and bool(local_players[i]["enabled"]) and str(local_players[i]["input_type"]) == "joypad" and int(local_players[i]["joy_id"]) == joy_id:
+				return false
+		local_players[idx]["enabled"] = true
+		local_players[idx]["input_type"] = "joypad"
+		local_players[idx]["joy_id"] = joy_id
+		emit_signal("local_devices_changed")
+		return true
+	return false
+
+func cycle_local_player_device(slot: int) -> Dictionary:
+	_init_local_players()
+	var idx: int = int(clamp(slot - 1, 0, 3))
+	var connected: Array = get_connected_local_joypads()
+	var used_keyboard: bool = false
+	var used_joys: Array = []
+	for i in range(4):
+		if i == idx or not bool(local_players[i]["enabled"]):
+			continue
+		if str(local_players[i]["input_type"]) == "keyboard":
+			used_keyboard = true
+		elif str(local_players[i]["input_type"]) == "joypad":
+			used_joys.append(int(local_players[i]["joy_id"]))
+
+	# Construir lista de opciones libres para este slot
+	var options: Array = []
+	for jid in connected:
+		if not (jid in used_joys):
+			options.append({"input_type": "joypad", "joy_id": jid})
+	if not used_keyboard:
+		options.append({"input_type": "keyboard", "joy_id": -1})
+	options.append({"input_type": "none", "joy_id": -1})
+
+	var cur_type: String = str(local_players[idx]["input_type"])
+	var cur_jid: int = int(local_players[idx]["joy_id"])
+	var cur_pos: int = -1
+	for k in range(options.size()):
+		if str(options[k]["input_type"]) == cur_type and int(options[k]["joy_id"]) == cur_jid:
+			cur_pos = k
+			break
+	var next_opt: Dictionary = options[(cur_pos + 1) % options.size()]
+	set_local_player_device(slot, str(next_opt["input_type"]), int(next_opt["joy_id"]))
+	return local_players[idx]
+
+func toggle_local_player_team(slot: int, fmt: String = "5v5") -> String:
+	_init_local_players()
+	var idx: int = int(clamp(slot - 1, 0, 3))
+	var cur_team: String = str(local_players[idx].get("team", "home"))
+	var target_team: String = "away" if cur_team == "home" else "home"
+	if fmt == "2v2":
+		var count_in_target: int = 0
+		for i in range(4):
+			if i != idx and bool(local_players[i]["enabled"]) and str(local_players[i]["team"]) == target_team:
+				count_in_target += 1
+		if count_in_target >= 2:
+			return cur_team
+	local_players[idx]["team"] = target_team
+	emit_signal("local_devices_changed")
+	return target_team
+
+func set_local_player_scheme(slot: int, scheme_str: String) -> String:
+	_init_local_players()
+	var idx: int = int(clamp(slot - 1, 0, 3))
+	var norm: String = "alternative" if scheme_str == "alternative" else "classic"
+	local_players[idx]["control_scheme"] = norm
+	if idx == 0:
+		current_control_scheme = ControlScheme.PES_ALTERNATIVE if norm == "alternative" else ControlScheme.FIFA_CLASSIC
+	emit_signal("local_devices_changed")
+	return norm
+
+func toggle_local_player_scheme(slot: int) -> String:
+	_init_local_players()
+	var idx: int = int(clamp(slot - 1, 0, 3))
+	var cur: String = str(local_players[idx].get("control_scheme", "classic"))
+	return set_local_player_scheme(slot, "alternative" if cur == "classic" else "classic")
+
+func get_local_device_label(cfg: Dictionary) -> String:
+	if not bool(cfg.get("enabled", false)) or str(cfg.get("input_type", "none")) == "none":
+		return "IA / Off"
+	if str(cfg.get("input_type", "")) == "keyboard":
+		return "Teclado"
+	return "Mando %d" % int(cfg.get("joy_id", 0))
+
+func get_local_scheme_label(cfg: Dictionary) -> String:
+	if str(cfg.get("control_scheme", "classic")) == "alternative":
+		return "Alternativo (PES)"
+	return "Clasico (FIFA)"
+
+func get_local_scheme_hint(cfg: Dictionary) -> String:
+	if str(cfg.get("control_scheme", "classic")) == "alternative":
+		return "Cuadrado: Tiro / Circulo: Centro"
+	return "Circulo: Tiro / Cuadrado: Centro"
+
 func reset_to_career_mode() -> void:
 	game_mode = "career"
 	match_format = "11v11"
@@ -285,7 +558,23 @@ func reset_to_career_mode() -> void:
 	p2_same_team = false
 	pitch_mode = "MATCH"
 
+func configure_local_multiplayer_slots(fmt: String = "5v5", max_slots: int = 4) -> bool:
+	refresh_local_input_devices()
+	if not can_start_local_multiplayer(max_slots):
+		return false
+	game_mode = "local_multiplayer"
+	match_format = fmt if (fmt in ["11v11", "5v5", "2v2"]) else "5v5"
+	var active: Array = get_enabled_local_players(max_slots)
+	p2_enabled = active.size() >= 2
+	if active.size() >= 2:
+		p2_same_team = (str(active[0]["team"]) == str(active[1]["team"]))
+	else:
+		p2_same_team = false
+	pitch_mode = "MATCH"
+	return true
+
 func configure_local_multiplayer(fmt: String = "11v11", same_team: bool = false) -> void:
+	_init_local_players()
 	game_mode = "local_multiplayer"
 	if fmt in ["11v11", "5v5", "2v2"]:
 		match_format = fmt
@@ -293,6 +582,8 @@ func configure_local_multiplayer(fmt: String = "11v11", same_team: bool = false)
 		match_format = "5v5"
 	p2_enabled = true
 	p2_same_team = same_team
+	local_players[0]["team"] = "home"
+	local_players[1]["team"] = "home" if same_team else "away"
 	pitch_mode = "MATCH"
 
 func is_career_mode() -> bool:
@@ -663,9 +954,12 @@ func _on_joy_connection_changed(device_id: int, connected: bool) -> void:
 	else:
 		print("[GameSettings] Mando desconectado del puerto %d" % device_id)
 	update_controller_support(device_id)
+	refresh_local_input_devices()
 
 func set_control_scheme(scheme: int) -> void:
 	current_control_scheme = scheme
+	if local_players.size() > 0:
+		local_players[0]["control_scheme"] = "alternative" if scheme == ControlScheme.PES_ALTERNATIVE else "classic"
 	print("[GameSettings] Esquema de controles cambiado a: ", get_scheme_name())
 
 func get_control_scheme() -> int:
@@ -676,6 +970,8 @@ func toggle_control_scheme() -> int:
 		current_control_scheme = ControlScheme.PES_ALTERNATIVE
 	else:
 		current_control_scheme = ControlScheme.FIFA_CLASSIC
+	if local_players.size() > 0:
+		local_players[0]["control_scheme"] = "alternative" if current_control_scheme == ControlScheme.PES_ALTERNATIVE else "classic"
 	print("[GameSettings] Esquema de controles alternado a: ", get_scheme_name())
 	return current_control_scheme
 

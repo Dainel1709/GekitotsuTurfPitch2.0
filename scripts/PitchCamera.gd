@@ -111,22 +111,27 @@ func _process(delta):
 	var player_pos = player.global_transform.origin
 	var ball_pos = ball.global_transform.origin
 
-	# Si existe un J2 local en cancha, incluirlo en el encuadre junto a J1 y el balón
-	var p2_node = null
+	# Si existen varios jugadores locales (J1..J4), encuadrar el centroide de todos + balon
+	var min_x: float = player_pos.x
+	var max_x: float = player_pos.x
+	var min_z: float = player_pos.z
+	var max_z: float = player_pos.z
+	var sum_pos: Vector3 = Vector3.ZERO
+	var p_count: int = 0
 	var p_list = get_tree().get_nodes_in_group("player") if get_tree() else []
 	for pn in p_list:
-		if pn != player and pn is Spatial and is_instance_valid(pn) and not pn.is_queued_for_deletion():
-			p2_node = pn
-			break
+		if pn is Spatial and is_instance_valid(pn) and not pn.is_queued_for_deletion():
+			var pp: Vector3 = pn.global_transform.origin
+			sum_pos += pp
+			min_x = min(min_x, pp.x)
+			max_x = max(max_x, pp.x)
+			min_z = min(min_z, pp.z)
+			max_z = max(max_z, pp.z)
+			p_count += 1
 
-	var anchor_pos = player_pos
-	var p2_spread_x: float = 0.0
-	var p2_spread_z: float = 0.0
-	if p2_node != null:
-		var p2_pos = p2_node.global_transform.origin
-		anchor_pos = player_pos.linear_interpolate(p2_pos, 0.5)
-		p2_spread_x = abs(player_pos.x - p2_pos.x) * 0.45
-		p2_spread_z = abs(player_pos.z - p2_pos.z) * 0.45
+	var anchor_pos = (sum_pos / float(p_count)) if p_count > 0 else player_pos
+	var p2_spread_x: float = (max_x - min_x) * 0.45 if p_count > 1 else 0.0
+	var p2_spread_z: float = (max_z - min_z) * 0.45 if p_count > 1 else 0.0
 
 	# Focus weighted towards the ball while anchoring players in frame
 	var focus = anchor_pos.linear_interpolate(ball_pos, 0.58)
